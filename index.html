@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#12131a" />
+    <meta
+      name="description"
+      content="A chiptune music sequencer in your browser: piano roll, drum grid, arrangement, mixer and synth editor. Exports WAV and MIDI."
+    />
+    <title>Music Editor</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%2312131a'/%3E%3Crect x='6' y='8' width='9' height='5' rx='1.5' fill='%23ffd43b'/%3E%3Crect x='13' y='15' width='13' height='5' rx='1.5' fill='%2338d9a9'/%3E%3Crect x='6' y='22' width='6' height='4' rx='1.5' fill='%23f783ac'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <header id="top">
+      <div class="brand" title="Music Editor"><span class="logo"></span><b>Music Editor</b></div>
+      <nav class="menus">
+        <button class="mbtn" id="mFile">File</button><button class="mbtn" id="mEdit">Edit</button
+        ><button class="mbtn" id="mView">View</button><button class="mbtn" id="mHelp">Help</button>
+      </nav>
+      <input id="songName" class="songName" maxlength="48" aria-label="Song name" spellcheck="false" />
+      <span id="saveState" class="saveState"></span>
+      <div class="transport" role="group" aria-label="Transport">
+        <button class="tbtn" id="tStart" title="Back to the start (Home)" aria-label="Back to the start">⏮</button
+        ><button class="tbtn play" id="tPlay" title="Play / stop (Space)" aria-label="Play">▶</button
+        ><button
+          class="tbtn rec"
+          id="tRec"
+          title="Record notes from the keyboard or MIDI (Shift+R)"
+          aria-label="Record"
+        >
+          ●</button
+        ><button class="tbtn" id="tLoop" title="Loop the region on the ruler (Shift+L)" aria-label="Loop">⟲</button
+        ><button class="tbtn" id="tMetro" title="Metronome (Shift+M)" aria-label="Metronome">♩</button>
+      </div>
+      <div class="pos" id="pos" title="Bar . beat . step and time">1.1.1<small>0:00.0</small></div>
+      <label class="num" title="Tempo (beats a minute)"
+        >BPM<input id="bpm" type="number" min="40" max="300" step="1"
+      /></label>
+      <label class="num" title="Swing: how late every second sixteenth plays"
+        >Swing<input id="swing" type="range" min="0" max="0.5" step="0.01"
+      /></label>
+      <label class="num" title="Key, for the piano roll's scale lines"
+        >Key<select id="keyRoot"></select
+        ><select id="keyScale"></select
+      ></label>
+      <label class="num" title="Song length in bars"
+        >Bars<input id="bars" type="number" min="1" max="512" step="1"
+      /></label>
+      <canvas id="masterMeter" class="meterH" width="80" height="14" title="Output level"></canvas>
+    </header>
+
+    <main id="main">
+      <section id="arrange" aria-label="Arrangement">
+        <div class="arrHeads">
+          <div class="arrCorner">
+            <button class="btn sm" id="addTrack" title="Add a track">+ Track</button
+            ><select id="arrSnap" title="Arrangement snap" aria-label="Arrangement snap">
+              <option value="16">Bar</option>
+              <option value="4">Beat</option>
+              <option value="1">Step</option>
+            </select>
+          </div>
+          <div class="heads" id="heads"></div>
+        </div>
+        <div class="arrView" id="arrView"></div>
+      </section>
+      <div id="split" class="split" role="separator" aria-label="Resize the editor" tabindex="0"></div>
+      <section id="panel" aria-label="Editor">
+        <div class="tabs" role="tablist">
+          <button role="tab" data-tab="roll" class="tab">Pattern</button
+          ><button role="tab" data-tab="inst" class="tab">Instrument</button
+          ><button role="tab" data-tab="mixer" class="tab">Mixer</button
+          ><button role="tab" data-tab="loops" class="tab">Loops</button>
+          <span class="tabInfo" id="tabInfo"></span>
+          <button
+            class="tbtn sm"
+            id="pianoB"
+            title="Play notes with the computer keyboard (Z–M, Q–P rows; - and = change octave)"
+          >
+            ⌨ Keys</button
+          ><button class="tbtn sm" id="midiB" title="Play and record from a MIDI keyboard">MIDI</button>
+        </div>
+        <div class="pane" id="pane-roll"></div>
+        <div class="pane" id="pane-inst"></div>
+        <div class="pane" id="pane-mixer"></div>
+        <div class="pane" id="pane-loops"></div>
+      </section>
+    </main>
+    <div id="toasts" aria-live="polite"></div>
+    <input type="file" id="fileIn" accept=".json,.mid,.midi,application/json,audio/midi" hidden />
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
