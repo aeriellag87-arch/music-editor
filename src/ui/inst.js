@@ -9,13 +9,14 @@ import { $, h, ask, toast } from './dom.js';
 
 const track = () => app.song.tracks[app.sel.track];
 let built = null; // the track id + preset the panel was built for
+let builtFor = null; // and the very object its controls edit (undo and redo replace the song with a copy)
 
 export function initInst() {
   on('change', (what) => {
     if (what === 'pos') return;
     const t = track();
     const k = t ? t.id + '/' + JSON.stringify(t.inst) : '';
-    if (k !== built) draw();
+    if (k !== built || (t ? t.inst : null) !== builtFor) draw();
   });
   draw();
 }
@@ -27,6 +28,7 @@ function draw() {
   const pane = $('#pane-inst');
   const t = track();
   built = t ? t.id + '/' + JSON.stringify(t.inst) : '';
+  builtFor = t ? t.inst : null;
   pane.innerHTML = '';
   if (!t) {
     pane.append(h('div', { class: 'empty' }, h('p', {}, 'Add a track to edit its instrument.')));

@@ -6,11 +6,14 @@ import { playerIfAny } from '../audio.js';
 import { $, h } from './dom.js';
 
 let built = '';
+let builtFor = []; // the objects the controls edit (undo and redo replace the song with a copy)
+const objs = () => [app.song.master, ...app.song.tracks];
 export function initMixer() {
   on('change', (what) => {
     if (what === 'pos') return;
     const k = sig();
-    if (k !== built) draw();
+    const o = objs();
+    if (k !== built || o.length !== builtFor.length || o.some((x, i) => x !== builtFor[i])) draw();
   });
   draw();
 }
@@ -49,6 +52,7 @@ const pct = (v) => Math.round(v * 100) + '%';
 const panF = (v) => (Math.abs(v) < 0.02 ? 'C' : (v < 0 ? 'L' : 'R') + Math.round(Math.abs(v) * 100));
 function draw() {
   built = sig();
+  builtFor = objs();
   const S = app.song;
   const pane = $('#pane-mixer');
   pane.innerHTML = '';
