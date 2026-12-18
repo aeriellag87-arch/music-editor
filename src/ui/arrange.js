@@ -6,7 +6,7 @@
 //                   (a clip longer than its pattern repeats it) · double-click: open it · right-click: more
 //   Delete removes, Ctrl+D duplicates, Ctrl+C / Ctrl+V copy and paste at the playhead
 import { app, prefs, commit, emit, on, savePrefs } from '../state.js';
-import { SB, COLORS, addPat, addTrack, songEnd, noteName } from '../engine/song.js';
+import { SB, LIMITS, COLORS, addPat, addTrack, songEnd, noteName } from '../engine/song.js';
 import { PRESETS, PRESET_GROUPS, fromPreset } from '../engine/instruments.js';
 import { audio, playerIfAny } from '../audio.js';
 import { LOOP } from '../engine/loops.js';
@@ -28,6 +28,8 @@ export function initArrange() {
   const box = $('#arrView');
   box.addEventListener('scroll', () => ($('#heads').scrollTop = box.scrollTop));
   box.addEventListener('pointerdown', down);
+  box.addEventListener('pointermove', hover);
+  box.addEventListener('pointerleave', () => hoverEdge && ((hoverEdge = null), view.redraw()));
   box.addEventListener('contextmenu', (e) => e.preventDefault());
   box.addEventListener(
     'wheel',
@@ -405,6 +407,13 @@ function draw(c, sx, sy, w, hh) {
           c.restore();
         }
       }
+      // a grip on the right edge: drag it to make the clip longer
+      const hot = hoverEdge && hoverEdge.ti === ti && hoverEdge.ci === ci;
+      if ((sel || hot) && cw > 16) {
+        c.fillStyle = hot ? '#fff' : 'rgba(255,255,255,.85)';
+        roundRect(c, x + cw - 7, y + 6, 5, ROW - 18, 2);
+        c.fill();
+      }
       c.globalAlpha = 1;
     });
   });
@@ -455,6 +464,23 @@ function draw(c, sx, sy, w, hh) {
   void esc;
   void noteName;
 }
+// make the clip's pattern as long as the clip, copying its notes into the repeats, so each one can be changed
+function extendPattern(ti, ci) {
+  const S = app.song;
+  const c = S.tracks[ti].clips[ci];
+  const p = S.pats[c.p];
+  const len = Math.min(LIMITS.patLen, c.len);
+  if (len <= p.len) return;
+  const add = [];
+  for (let o = p.len; o < len; o += p.len)
+    for (const n of p.notes) if (o + n[0] < len) add.push([o + n[0], n[1], Math.min(n[2], len - o - n[0]), n[3]]);
+  // other clips of this pattern sound the same: the new bars are copies of what they repeated
+  p.len = len;
+  p.notes.push(...add);
+  app.sel.pat = c.p;
+  commit('Extend pattern');
+  toast(`“${p.name}” is now ${len % SB ? len + ' steps' : len / SB + ' bars'} long`);
+}
 function roundRect(c, x, y, w, hh, r) {
   c.beginPath();
   c.moveTo(x + r, y);
@@ -468,6 +494,20 @@ function roundRect(c, x, y, w, hh, r) {
 /* ---------- pointer ---------- */
 let band = null;
 let lastDown = { t: 0, k: '' };
+let hoverEdge = null;
+// the pointer over a clip: a resize cursor on its right edge, a move cursor elsewhere
+function hover(e) {
+  if (e.buttons) return;
+  const p = view.pt(e);
+  const ti = Math.floor((p.cy - RULER) / ROW);
+  const hit = p.y > RULER ? hitClip(ti, p.cx / stepW(), p.cx) : null;
+  view.box.style.cursor = hit ? (hit.edge ? 'ew-resize' : 'grab') : '';
+  const he = hit && hit.edge ? { ti, ci: hit.ci } : null;
+  if (JSON.stringify(he) !== JSON.stringify(hoverEdge)) {
+    hoverEdge = he;
+    view.redraw();
+  }
+}
 function hitClip(ti, step, px) {
   const t = app.song.tracks[ti];
   if (!t) return null;
@@ -475,7 +515,7 @@ function hitClip(ti, step, px) {
   for (let ci = t.clips.length - 1; ci >= 0; ci--) {
     const c = t.clips[ci];
     if (step >= c.at && step < c.at + c.len) {
-      const edge = (c.at + c.len) * stepW() - px < 8 && c.len * stepW() > 14;
+      const edge = (c.at + c.len) * stepW() - px < 10 && c.len * stepW() > 16;
       return { ci, c, edge };
     }
   }
@@ -554,9 +594,12 @@ function down(e) {
 function placeAt(ti, at) {
   const S = app.song;
   const t = S.tracks[ti];
+  // the selected pattern if it belongs on this track (it's on it already, or on no track yet);
+  // otherwise the last pattern used on this track, or a new one
   let p = app.sel.pat;
-  if (p < 0 || !S.pats[p] || S.pats[p].drums !== isDrums(t)) {
-    // the last pattern used on this track, or a new one
+  const usedHere = t.clips.some((c) => c.p === p);
+  const usedAnywhere = S.tracks.some((x) => x.clips.some((c) => c.p === p));
+  if (p < 0 || !S.pats[p] || S.pats[p].drums !== isDrums(t) || (!usedHere && usedAnywhere)) {
     const used = t.clips.length ? t.clips[t.clips.length - 1].p : -1;
     p = used >= 0 ? used : addPat(S, { drums: isDrums(t), len: SB, color: t.color });
   }
@@ -695,6 +738,11 @@ function contextMenu(e, ti, hit, step) {
         { label: 'Duplicate', key: 'Ctrl+D', action: duplicateClips },
         { label: 'Make unique', action: () => makeUnique(ti, hit.ci) },
         { label: 'Fit to pattern', action: () => ((hit.c.len = app.song.pats[hit.c.p].len), commit('Fit clip')) },
+        {
+          label: 'Extend the pattern to fill the clip',
+          disabled: hit.c.len <= app.song.pats[hit.c.p].len,
+          action: () => extendPattern(ti, hit.ci),
+        },
         { label: 'Rename pattern…', action: () => renamePat(hit.c.p) },
         { label: 'Copy', key: 'Ctrl+C', action: copyClips },
         { sep: true },

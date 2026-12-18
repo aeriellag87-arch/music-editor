@@ -7,7 +7,7 @@
 //   keys       the piano keys (or drum names) on the left play the sound; the strip at the bottom sets velocity
 //   keyboard   Delete, arrows (move; Shift+↑↓ an octave), Ctrl+A / C / X / V / D
 import { app, prefs, commit, emit, on, savePrefs } from '../state.js';
-import { SB, PAT_LENS, SCALES, noteName, inScale, addPat, addTrack } from '../engine/song.js';
+import { SB, PAT_LENS, LIMITS, SCALES, noteName, inScale, addPat, addTrack } from '../engine/song.js';
 import { DRUMS, DRUM_NAME } from '../engine/synth.js';
 import { fromPreset } from '../engine/instruments.js';
 import { audio, playerIfAny } from '../audio.js';
@@ -75,6 +75,11 @@ export function initRoll() {
       h('span', { class: 'sep' }),
       h('label', { class: 'mini' }, 'Length', h('select', { id: 'rLen', 'aria-label': 'Pattern length' })),
       h(
+        'button',
+        { class: 'btn sm', id: 'rAddBar', title: 'Make the pattern a bar longer (or drag its end in the grid)' },
+        '+ Bar',
+      ),
+      h(
         'label',
         { class: 'mini' },
         'Snap',
@@ -139,6 +144,16 @@ export function initRoll() {
   const box = $('#rollView');
   box.addEventListener('pointerdown', down);
   box.addEventListener('contextmenu', (e) => e.preventDefault());
+  box.addEventListener('pointermove', (e) => {
+    if (e.buttons || R.lenDrag != null) return;
+    const q = at(e);
+    const on = q.x > KEYS && q.y < box.clientHeight - VELH && nearEnd(q);
+    box.style.cursor = on ? 'ew-resize' : '';
+    if (on !== !!R.endHover) {
+      R.endHover = on;
+      view.redraw();
+    }
+  });
   box.addEventListener(
     'wheel',
     (e) => {
@@ -153,6 +168,10 @@ export function initRoll() {
   $('#rMore').addEventListener('click', (e) => patMenu(e.currentTarget));
   $('#rTools').addEventListener('click', (e) => transformMenu(e.currentTarget));
   $('#rLen').addEventListener('change', (e) => setLen(+e.target.value));
+  $('#rAddBar').addEventListener('click', () => {
+    const p = pat();
+    if (p) setLen(Math.min(LIMITS.patLen, (Math.floor(p.len / SB) + 1) * SB));
+  });
   $('#rSnap').addEventListener('change', (e) => (R.snap = +e.target.value));
   $('#rNote').addEventListener('change', (e) => (R.noteLen = +e.target.value));
   $('#rVel').addEventListener('input', (e) => {
@@ -198,8 +217,8 @@ function zoom(f) {
 }
 function size() {
   const p = pat();
-  const len = p ? p.len : 16;
-  return [KEYS + len * R.stepW + 60, RUL + rowList().length * rowH() + VELH + 10];
+  const len = p ? Math.max(p.len, R.lenDrag || 0) : 16;
+  return [KEYS + (len + 2 * SB) * R.stepW + 60, RUL + rowList().length * rowH() + VELH + 10];
 }
 // scroll so the pattern's notes (or middle C) are in view
 function centerNotes() {
@@ -598,6 +617,32 @@ function draw(c, sx, sy, w, hh) {
     const bh = vh * n[3];
     c.fillRect(x + 1, hh - 4 - bh, Math.max(2, Math.min(sw - 2, 6)), bh);
   });
+  // the end of the pattern: a line with a handle in the ruler; drag it to make the pattern longer or shorter
+  const ex = Math.round(x0 + (R.lenDrag ?? p.len) * sw);
+  if (ex >= KEYS - 2 && ex <= w + 2) {
+    const hot = R.lenDrag != null || R.endHover;
+    c.fillStyle = hot ? '#ffd43b' : 'rgba(255,212,59,.7)';
+    c.fillRect(ex - 1, RUL, 2, gridB - RUL);
+    c.beginPath();
+    c.roundRect(ex - 9, 2, 18, RUL - 4, 4);
+    c.fill();
+    c.fillStyle = '#1b1c22';
+    for (const dx of [-3, 0, 3]) c.fillRect(ex + dx - 0.5, 7, 1, RUL - 14);
+    if (R.lenDrag != null) {
+      const L = R.lenDrag;
+      const txt = L % SB ? `${(L / SB).toFixed(2).replace(/0$/, '')} bars` : L / SB + (L === SB ? ' bar' : ' bars');
+      c.font = '600 12px system-ui, sans-serif';
+      const tw = c.measureText(txt).width + 14;
+      c.fillStyle = 'rgba(14,15,22,.92)';
+      c.fillRect(ex + 12, RUL + 6, tw, 22);
+      c.fillStyle = '#ffd43b';
+      c.fillText(txt, ex + 19, RUL + 17);
+    } else if (!p.notes.length || R.endHover) {
+      c.font = '12px system-ui, sans-serif';
+      c.fillStyle = 'rgba(255,255,255,.45)';
+      c.fillText('← drag to change the length', ex + 14, RUL + 16);
+    }
+  }
 }
 
 /* ---------- pointer ---------- */
@@ -607,6 +652,38 @@ function at(e) {
   const step = (p.cx - KEYS) / R.stepW;
   const row = Math.floor((p.cy - RUL) / rh);
   return { ...p, step, row, midi: rowList()[row] };
+}
+// is the pointer on the end-of-pattern line (or its handle in the ruler)?
+const nearEnd = (q) => {
+  const P = pat();
+  return P && Math.abs(q.cx - (KEYS + P.len * R.stepW)) <= (q.y < RUL ? 10 : 5);
+};
+// drag the end of the pattern: snaps to beats (to steps with Alt); clips that played one pass follow
+function lenDrag(e, q0) {
+  const P = pat();
+  const old = P.len;
+  R.lenDrag = old;
+  view.redraw();
+  drag(
+    e,
+    (ev) => {
+      const q = at(ev);
+      const g = ev.altKey ? 1 : 4;
+      R.lenDrag = Math.max(g, Math.min(LIMITS.patLen, Math.round(q.step / g) * g));
+      // scroll along when dragging past the edge
+      const box = $('#rollView');
+      if (q.x > box.clientWidth - 30) box.scrollLeft += 14;
+      else if (q.x < KEYS + 20) box.scrollLeft -= 14;
+      view.redraw();
+    },
+    () => {
+      const len = R.lenDrag;
+      R.lenDrag = null;
+      if (len === old) return view.redraw();
+      setLen(len);
+      toast(`Pattern is ${len % SB ? len + ' steps' : len / SB + (len === SB ? ' bar' : ' bars')} long`);
+    },
+  );
 }
 function hit(q) {
   const P = pat();
@@ -636,6 +713,7 @@ function down(e) {
   app.zone = 'roll';
   const q = at(e);
   const hh = $('#rollView').clientHeight;
+  if (e.button === 0 && q.x > KEYS && q.y < hh - VELH && nearEnd(q)) return lenDrag(e, q);
   if (q.y < RUL) {
     R.cursor = Math.max(0, Math.min(P.len - 1, snapDown(q.step)));
     return view.redraw();

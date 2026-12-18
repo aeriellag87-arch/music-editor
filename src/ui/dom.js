@@ -135,9 +135,15 @@ export function menu(items, at) {
   setTimeout(() => m.querySelector('button:not([disabled])')?.focus(), 0);
   return m;
 }
-document.addEventListener('pointerdown', (e) => {
-  if (menuEl && !menuEl.contains(e.target)) closeMenus();
-});
+// a press outside the open menu closes it; in the capture phase, so a press that opens a new menu
+// (a right-click on a clip, say) closes the old one first instead of closing the new one straight away
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (menuEl && !menuEl.contains(e.target)) closeMenus();
+  },
+  true,
+);
 document.addEventListener('keydown', (e) => {
   if (!menuEl) return;
   if (e.key === 'Escape') {

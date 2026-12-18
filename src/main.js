@@ -23,7 +23,7 @@ import { Player } from './engine/player.js';
 import { audio, playerIfAny } from './audio.js';
 import { $, $$, h, menu, dialog, toast, typing, dialogOpen, closeMenus } from './ui/dom.js';
 import { initArrange, follow, zoom, deleteClips, duplicateClips, copyClips, cutClips, pasteClips, setPlayhead, addTrackMenu, hasClipSel } from './ui/arrange.js'; // prettier-ignore
-import { initRoll, rollKey, setTool, newPattern } from './ui/roll.js';
+import { initRoll, rollKey, setTool, newPattern, rollState } from './ui/roll.js';
 import { initInst } from './ui/inst.js';
 import { initMixer, drawMeters, meter } from './ui/mixer.js';
 import { initLoops } from './ui/loops.js';
@@ -265,6 +265,7 @@ function help() {
     ['Arrows', 'Move selected notes (Shift: by bar / octave)'],
     ['Ctrl+wheel', 'Zoom'],
     ['Right-click', 'Delete notes · clip options'],
+    ['Drag the yellow handle', 'Make a pattern longer or shorter (or + Bar)'],
   ];
   const body = h(
     'div',
@@ -279,7 +280,7 @@ function help() {
     h(
       'p',
       {},
-      'Click an empty bar on a track to put a pattern there, then draw notes in the Pattern tab. Drag clips to move them (Alt copies), drag their right edge to repeat them. Drag on the ruler to set a loop. Songs autosave as a draft; Ctrl+S keeps them in your library in this browser. Export to WAV, MIDI or a song file to keep them anywhere.',
+      'Click an empty bar on a track to put a pattern there, then draw notes in the Pattern tab. Drag clips to move them (Alt copies), drag their right edge to repeat them. To make a pattern itself longer, drag the yellow handle at its end in the Pattern tab, press + Bar, or right-click a stretched clip and choose “Extend the pattern to fill the clip”. Drag on the ruler to set a loop. Songs autosave as a draft; Ctrl+S keeps them in your library in this browser. Export to WAV, MIDI or a song file to keep them anywhere.',
     ),
   );
   dialog('Help', body, [{ label: 'Close', value: null, main: true }], { wide: true });
@@ -443,6 +444,6 @@ function boot() {
   });
   requestAnimationFrame(frame);
   // for tests and the curious
-  window.__me = { app, audio, playerIfAny, commit, emit, undo, openDemo, DEMOS };
+  window.__me = { app, audio, playerIfAny, commit, emit, undo, openDemo, DEMOS, rollState };
 }
 boot();

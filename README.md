@@ -10,9 +10,11 @@ It began as the music studio inside [Turf Riot](https://github.com/aeriellag87-a
 
 - **Arrangement**: tracks with clips that play patterns. A clip longer than its pattern repeats it.
   - Click an empty bar to place a clip. Drag a clip to move it (Alt or Ctrl drags a copy). Drag its right edge to repeat it.
+  - Right-click a stretched clip and choose “Extend the pattern to fill the clip” to turn its repeats into bars you can edit.
   - Drag across empty lanes to select several clips. Copy, cut, paste and duplicate them.
   - Drag on the ruler to set a loop region. Click the ruler to move the playhead.
 - **Piano roll**: draw, move, resize, box-select, nudge with the arrow keys, copy and paste, and edit velocity in its own lane.
+  - Drag the yellow handle at the end of a pattern to make it longer or shorter, or press + Bar.
   - Scale highlighting for the song's key, with an optional lock to the scale.
   - Transforms: transpose, snap to the key, reverse, double or half speed, legato, and humanise velocity.
   - Snap from 1/16 to a bar.
