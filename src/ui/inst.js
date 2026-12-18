@@ -257,6 +257,10 @@ function hit(n) {
   const v = audio().live(app.sel.track, n, 0.9, 0.2);
   void v;
 }
+const isBlack = (m) => [1, 3, 6, 8, 10].includes(m % 12);
+// light up keys played from the computer keyboard or a MIDI keyboard
+on('note', (m, down) => document.querySelector(`.kbKeys .key[data-m="${m}"]`)?.classList.toggle('on', down));
+
 // two octaves to try the sound on (the computer keyboard plays it too)
 function keyboard() {
   const box = h('div', { class: 'kb' });
@@ -273,31 +277,53 @@ function keyboard() {
         h('button', { class: 'btn sm icon', 'aria-label': 'Octave up', onclick: () => ((prefs.octave = Math.min(7, prefs.octave + 1)), savePrefs(), draw()) }, '+'), // prettier-ignore
       ),
     );
+    // white keys side by side; each black key sits over the line between two white keys
     const keys = h('div', { class: 'kbKeys' });
+    const whites = [];
+    for (let m = lo; m < lo + 25; m++) if (!isBlack(m)) whites.push(m);
+    const ww = 100 / whites.length;
     for (let m = lo; m < lo + 25; m++) {
-      const black = [1, 3, 6, 8, 10].includes(m % 12);
-      let v = null;
-      const k = h('button', {
-        class: 'key' + (black ? ' black' : ''),
-        'aria-label': noteName(m),
-        'data-m': m,
-        onpointerdown: (e) => {
-          e.preventDefault();
-          k.setPointerCapture(e.pointerId);
-          k.classList.add('on');
-          v = audio().live(app.sel.track, m, 0.85);
-        },
-        onpointerup: () => {
-          k.classList.remove('on');
-          v && v.release();
-        },
-        onpointercancel: () => {
-          k.classList.remove('on');
-          v && v.release();
-        },
-      });
-      keys.append(k);
+      const label = m % 12 === 0 ? noteName(m) : '';
+      if (isBlack(m)) {
+        const left = whites.indexOf(m + 1) * ww;
+        keys.append(
+          h('div', {
+            class: 'key black',
+            'data-m': m,
+            title: noteName(m),
+            style: `left:calc(${left}% - ${ww * 0.31}%);width:${ww * 0.62}%`,
+          }),
+        );
+      } else keys.append(h('div', { class: 'key white', 'data-m': m, title: noteName(m) }, h('span', {}, label)));
     }
+    // press, and slide across the keys to play them in turn
+    let cur = null,
+      voice = null;
+    const up = () => {
+      if (cur == null) return;
+      keys.querySelector(`[data-m="${cur}"]`)?.classList.remove('on');
+      voice && voice.release();
+      cur = voice = null;
+    };
+    const press = (el) => {
+      const m = el ? +el.dataset.m : null;
+      if (m === cur) return;
+      up();
+      if (m == null || Number.isNaN(m)) return;
+      cur = m;
+      el.classList.add('on');
+      voice = audio().live(app.sel.track, m, 0.85);
+    };
+    const keyAt = (e) => document.elementFromPoint(e.clientX, e.clientY)?.closest('.kbKeys .key');
+    keys.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      keys.setPointerCapture(e.pointerId);
+      press(e.target.closest('.key'));
+    });
+    keys.addEventListener('pointermove', (e) => cur != null && press(keyAt(e)));
+    keys.addEventListener('pointerup', up);
+    keys.addEventListener('pointercancel', up);
+    keys.addEventListener('lostpointercapture', up);
     box.append(keys);
   };
   draw();

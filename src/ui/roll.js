@@ -19,6 +19,8 @@ const KEYS = 70,
   VELH = 58;
 const LO = 12,
   HI = 120;
+const BLACKW = Math.round(KEYS * 0.6); // black keys are this wide in the keyboard column
+const isBlack = (m) => [1, 3, 6, 8, 10].includes(m % 12);
 const R = {
   stepW: 22,
   rowH: 15,
@@ -55,6 +57,13 @@ const rowList = () => rowCache || (rowCache = rows());
 const rowOf = (m) => rowList().indexOf(m);
 
 export function initRoll() {
+  // notes played from the computer keyboard or a MIDI keyboard light up the keys here too
+  on('note', (m, down) => {
+    const n = (R.held.get(m) || 0) + (down ? 1 : -1);
+    if (n > 0) R.held.set(m, n);
+    else R.held.delete(m);
+    view && view.redraw();
+  });
   const pane = $('#pane-roll');
   pane.append(
     h(
@@ -506,30 +515,53 @@ function draw(c, sx, sy, w, hh) {
   c.fillStyle = C('--panel');
   c.fillRect(0, RUL, KEYS, gridB - RUL);
   c.font = '10px system-ui, sans-serif';
-  for (let r = r0; r <= r1; r++) {
-    const y = RUL + r * rh - sy;
-    if (y > gridB) break;
-    const m = rl[r];
-    const held = R.held.has(m);
-    if (p.drums) {
+  c.save();
+  c.beginPath();
+  c.rect(0, RUL, KEYS, gridB - RUL);
+  c.clip();
+  if (p.drums) {
+    for (let r = r0; r <= r1; r++) {
+      const y = RUL + r * rh - sy;
+      const m = rl[r];
+      const held = R.held.has(m);
       c.fillStyle = held ? p.color : r % 2 ? '#262833' : '#2c2f3b';
       c.fillRect(0, y, KEYS - 1, rh - 1);
       c.fillStyle = held ? '#000' : C('--text');
       c.fillText(DRUM_NAME[m] || noteName(m), 6, y + rh / 2);
-    } else {
-      const black = [1, 3, 6, 8, 10].includes(m % 12);
-      c.fillStyle = held ? p.color : black ? '#1b1c22' : '#e9e9ef';
-      c.fillRect(0, y, black ? KEYS * 0.62 : KEYS - 1, rh - (black ? 0 : 1));
-      if (black) {
-        c.fillStyle = '#e9e9ef';
-        c.fillRect(KEYS * 0.62, y, KEYS * 0.38 - 1, rh);
-      }
+    }
+  } else {
+    // a real piano on its side: each white key is one block that reaches into the gaps beside the black keys,
+    // with a line between every pair of white keys; the black keys sit on top
+    const top = (r) => RUL + r * rh - sy;
+    for (let r = r0 - 1; r <= r1 + 1; r++) {
+      const m = rl[r];
+      if (m == null || isBlack(m)) continue;
+      const above = rl[r - 1],
+        below = rl[r + 1];
+      const y0 = top(r) - (above != null && isBlack(above) ? rh / 2 : 0);
+      const y1 = top(r) + rh + (below != null && isBlack(below) ? rh / 2 : 0);
+      c.fillStyle = R.held.has(m) ? p.color : '#eceef3';
+      c.fillRect(0, y0, KEYS - 1, y1 - y0);
+      c.fillStyle = '#9a9caa';
+      c.fillRect(0, Math.round(y1) - 1, KEYS - 1, 1);
       if (m % 12 === 0) {
-        c.fillStyle = '#333';
-        c.fillText(noteName(m), KEYS - 28, y + rh / 2);
+        c.fillStyle = R.held.has(m) ? '#000' : '#555';
+        c.fillText(noteName(m), KEYS - 26, top(r) + rh / 2);
+      }
+    }
+    for (let r = r0; r <= r1; r++) {
+      const m = rl[r];
+      if (!isBlack(m)) continue;
+      const y = top(r);
+      c.fillStyle = R.held.has(m) ? p.color : '#1b1c22';
+      c.fillRect(0, y + 1, BLACKW, rh - 2);
+      if (!R.held.has(m)) {
+        c.fillStyle = 'rgba(255,255,255,.1)';
+        c.fillRect(BLACKW - 3, y + 2, 2, rh - 4);
       }
     }
   }
+  c.restore();
   c.fillStyle = 'rgba(255,255,255,.12)';
   c.fillRect(KEYS - 1, RUL, 1, gridB);
   // ruler
@@ -806,14 +838,22 @@ function velDown(e) {
   set(e);
   drag(e, set, () => commit('Velocity'));
 }
+// the key under the pointer in the keyboard column: beside a black key, the white key above or below it
+function keyAt(q) {
+  const m = q.midi;
+  if (m == null || drumsMode() || !isBlack(m) || q.x < BLACKW) return m;
+  const frac = (q.cy - RUL) / rowH() - q.row;
+  const w = frac < 0.5 ? m + 1 : m - 1;
+  return w >= LO && w <= HI ? w : m;
+}
 function keysDown(e, q) {
-  let cur = q.midi;
+  let cur = keyAt(q);
   if (cur == null) return;
   let v = liveDown(cur);
   drag(
     e,
     (ev) => {
-      const r = at(ev);
+      const r = { ...at(ev), midi: keyAt(at(ev)) };
       if (r.midi != null && r.midi !== cur) {
         liveUp(cur, v);
         cur = r.midi;
