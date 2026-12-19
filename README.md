@@ -4,6 +4,8 @@ A chiptune and soft-synth sequencer that runs in the browser. It has an arrangem
 
 **Open it:** https://aeriellag87-arch.github.io/music-editor/
 
+**Ask for music:** press **✦ Assistant** (or Ctrl+K) and describe what you want, typed or spoken. A language model makes it in the editor and tells you, in words, what it made. See [The assistant](#the-assistant).
+
 **Watch the tutorial:** in the app, open **Help → Watch the video tutorial**. It's a 12.5 minute walkthrough of making a song from an empty project, in three parts, with captions and audio description. You can also [watch or download the files](tutorial/README.md).
 
 It began as the music studio inside [Turf Riot](https://github.com/aeriellag87-arch/turf-riot) and is now its own project. It still reads Turf Riot songs and can export songs back for the game.
@@ -93,6 +95,40 @@ The code is plain JavaScript with no framework. The audio is all Web Audio, synt
 - `src/ui/`: the arrangement, piano roll, instrument editor, mixer, loops, library and keyboard/MIDI input.
 - `src/state.js`: app state, undo history, library and drafts.
 
+## The assistant
+
+**✦ Assistant** (Ctrl+K) is a chat panel. You describe music, for example "a calm 8-bar song in D minor with soft drums" or "make the melody climb at the end", and a language model builds it in the editor. It uses the same tools as the MCP server: tracks, drum grids, chords, melodies, arranging, mixing and playing.
+
+It's designed to be used without seeing the screen or using a mouse:
+
+- **Screen readers:** every reply is announced.
+- **Read aloud:** replies can be spoken (🔊).
+- **Voice input:** you can speak your request (🎤, in browsers with speech recognition).
+- **Music in words:** `describe_song` and `describe_pattern` turn music into plain words, with melodies as notes and drums as a grid.
+- **Undo:** every change is one undo step (Ctrl+Z).
+- **Keyboard:** Esc closes the panel and focus goes back where it was.
+
+### Models, through LangChain
+
+Choose a provider in **Assistant → Settings**:
+
+| Provider           | What to enter                                                                                                                                                                                                                                        |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OpenRouter**     | An API key from openrouter.ai/keys. This gives you any model that supports tools, including free ones. **Test & list models** shows which ones support tools.                                                                                        |
+| **Ollama Cloud**   | An API key from ollama.com. If your browser can't reach Ollama Cloud directly, sign in to Ollama on your computer (`ollama signin`) and use the local option with a cloud model such as `gpt-oss:120b-cloud`.                                        |
+| **Ollama (local)** | The address, `http://localhost:11434` by default. Ollama must allow this site: start it with `OLLAMA_ORIGINS=https://aeriellag87-arch.github.io` (or `*`). Use a model that can use tools, such as `llama3.1`, `qwen3`, `mistral-nemo` or `gpt-oss`. |
+
+API keys are stored in this browser's **localStorage**, one per provider, so they're there next time. Untick **Remember** to keep them only until the tab closes, or press **Forget this key**. Keys are sent only to the provider they belong to, straight from your browser. There's no server in between.
+
+### Other AI apps (MCP)
+
+[`mcp/`](mcp/README.md) is an MCP server with the same tools, for Claude Desktop, Claude Code and other MCP clients:
+
+- **On its own,** it works on song files: save, open, export MIDI.
+- **With `--bridge`,** it drives the editor open in your browser. You connect from **Assistant → Settings → MCP bridge** with a pairing code.
+
+Browsers that support **WebMCP** (`navigator.modelContext`) also get the tools directly from the page.
+
 ## Tests
 
 The browser tests drive the app in Chromium (Playwright). To run them, build it, serve it, then run the tests:
@@ -109,4 +145,4 @@ npx vite preview --port 4173
 npm test
 ```
 
-Add `URL=https://aeriellag87-arch.github.io/music-editor/` to run them against the live site instead. They cover the editor, the piano keyboards (including tapping on a phone), pattern length, undo, the top bar at every width from 320 to 1920 px, and the video tutorial player. The tests for the video itself are in [`tutorial/`](tutorial/README.md).
+Add `URL=https://aeriellag87-arch.github.io/music-editor/` to run them against the live site instead. They cover the editor, the piano keyboards (including tapping on a phone), pattern length, undo, the top bar at every width from 320 to 1920 px, the video tutorial player, the assistant (against stand-in OpenRouter and Ollama servers) and the MCP server (stdio, HTTP with tokens, and the bridge to the editor). The tests for the video itself are in [`tutorial/`](tutorial/README.md).

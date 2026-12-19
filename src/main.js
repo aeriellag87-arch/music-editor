@@ -28,6 +28,7 @@ import { initInst } from './ui/inst.js';
 import { initMixer, drawMeters, meter } from './ui/mixer.js';
 import { initLoops } from './ui/loops.js';
 import { tutorial } from './ui/tutorial.js';
+import { initAssistant, toggleAssistant } from './ui/assistant.js';
 import { initKeys, togglePiano, enableMidi, midiOn, recFinish } from './ui/keys.js';
 import { browse, newSong, saveSong, importFile, openFile, exportAs, openDemo } from './ui/library.js';
 
@@ -74,6 +75,7 @@ function initTop() {
   $('#mEdit').addEventListener('click', (e) => editMenu(e.currentTarget));
   $('#mView').addEventListener('click', (e) => viewMenu(e.currentTarget));
   $('#mHelp').addEventListener('click', (e) => helpMenu(e.currentTarget));
+  $('#mAsk').addEventListener('click', () => toggleAssistant());
   on('change', drawTop);
   on('transport', drawTop);
   drawTop();
@@ -238,6 +240,7 @@ function viewMenu(at) {
 function helpMenu(at) {
   menu(
     [
+      { label: 'Ask the assistant', key: 'Ctrl+K', action: toggleAssistant },
       { label: 'Watch the video tutorial', action: watch },
       { label: 'Keyboard shortcuts & how-to', key: '?', action: help },
       { label: 'Open a demo song', action: browse },
@@ -266,6 +269,7 @@ function help() {
     ['Shift+R · Shift+L · Shift+M', 'Record · loop · metronome'],
     ['Ctrl+Z · Ctrl+Y', 'Undo · redo'],
     ['Ctrl+S · Ctrl+O', 'Save · songs & demos'],
+    ['Ctrl+K', 'Ask the assistant (type or speak; it can describe the song in words)'],
     ['1 2 3 4 (keys off) / Alt+1–4', 'Pattern · instrument · mixer · loops'],
     ['Z–M, Q–P rows', 'Play notes (⌨ Keys on); - and = change octave'],
     ['Del · Ctrl+D · Ctrl+C/X/V', 'Delete · duplicate · copy/cut/paste (clips or notes)'],
@@ -343,6 +347,10 @@ function shortcuts(e) {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key;
   const lk = k.toLowerCase();
+  if (mod && lk === 'k') {
+    e.preventDefault();
+    return toggleAssistant();
+  }
   if (mod && lk === 's') {
     e.preventDefault();
     return saveSong(e.shiftKey);
@@ -435,6 +443,7 @@ function boot() {
   initLoops();
   initKeys();
   initLayout();
+  initAssistant({ togglePlay, setPlayhead, exportAs });
   window.addEventListener('keydown', shortcuts);
   emit('change', 'all');
   // files dropped anywhere on the page
