@@ -21,12 +21,13 @@ import { SB, NOTE_NAMES, SCALES, songEnd, stepDur, cleanSong, prunePats } from '
 import { starterSong, DEMOS } from './engine/demos.js';
 import { Player } from './engine/player.js';
 import { audio, playerIfAny } from './audio.js';
-import { $, $$, h, menu, dialog, toast, typing, dialogOpen, closeMenus } from './ui/dom.js';
+import { $, $$, h, menu, dialog, toast, typing, dialogOpen, closeMenus, closeDialog } from './ui/dom.js';
 import { initArrange, follow, zoom, deleteClips, duplicateClips, copyClips, cutClips, pasteClips, setPlayhead, addTrackMenu, hasClipSel } from './ui/arrange.js'; // prettier-ignore
 import { initRoll, rollKey, setTool, newPattern, rollState } from './ui/roll.js';
 import { initInst } from './ui/inst.js';
 import { initMixer, drawMeters, meter } from './ui/mixer.js';
 import { initLoops } from './ui/loops.js';
+import { tutorial } from './ui/tutorial.js';
 import { initKeys, togglePiano, enableMidi, midiOn, recFinish } from './ui/keys.js';
 import { browse, newSong, saveSong, importFile, openFile, exportAs, openDemo } from './ui/library.js';
 
@@ -237,11 +238,17 @@ function viewMenu(at) {
 function helpMenu(at) {
   menu(
     [
+      { label: 'Watch the video tutorial', action: watch },
       { label: 'Keyboard shortcuts & how-to', key: '?', action: help },
       { label: 'Open a demo song', action: browse },
     ],
     at,
   );
+}
+// the video tutorial; the song stops so the two don't play over each other
+function watch() {
+  if (playerIfAny()?.playing) togglePlay();
+  tutorial();
 }
 function tidy() {
   const n = app.song.pats.length;
@@ -270,6 +277,11 @@ function help() {
   const body = h(
     'div',
     { class: 'help' },
+    h(
+      'button',
+      { class: 'btn main tutBtn', onclick: () => (closeDialog(), setTimeout(watch, 0)) },
+      '▶ Watch the video tutorial: making a song from start to finish (12 min)',
+    ),
     h('table', {}, ...rows.map(([k, v]) => h('tr', {}, h('td', {}, h('kbd', {}, k)), h('td', {}, v)))),
     h('h3', {}, 'How songs are made'),
     h(

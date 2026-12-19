@@ -8,7 +8,8 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview --port 4173",
-    "format": "prettier --write \"src/**/*.{js,css}\" index.html \"*.md\""
+    "format": "prettier --write \"src/**/*.{js,css}\" index.html \"*.md\"",
+    "test": "sh tests/run.sh"
   },
   "license": "UNLICENSED",
   "devDependencies": {

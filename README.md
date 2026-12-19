@@ -4,6 +4,8 @@ A chiptune and soft-synth sequencer that runs in the browser. It has an arrangem
 
 **Open it:** https://aeriellag87-arch.github.io/music-editor/
 
+**Watch the tutorial:** in the app, open **Help → Watch the video tutorial**. It's a 12.5 minute walkthrough of making a song from an empty project, in three parts, with captions and audio description. You can also [watch or download the files](tutorial/README.md).
+
 It began as the music studio inside [Turf Riot](https://github.com/aeriellag87-arch/turf-riot) and is now its own project. It still reads Turf Riot songs and can export songs back for the game.
 
 ## Features
@@ -90,3 +92,21 @@ The code is plain JavaScript with no framework. The audio is all Web Audio, synt
 - `src/engine/`: synth, instruments, the song model, the player and mixer, file formats (WAV, MIDI, JSON), loops and demos.
 - `src/ui/`: the arrangement, piano roll, instrument editor, mixer, loops, library and keyboard/MIDI input.
 - `src/state.js`: app state, undo history, library and drafts.
+
+## Tests
+
+The browser tests drive the app in Chromium (Playwright). To run them, build it, serve it, then run the tests:
+
+```bash
+npm run build
+```
+
+```bash
+npx vite preview --port 4173
+```
+
+```bash
+npm test
+```
+
+Add `URL=https://aeriellag87-arch.github.io/music-editor/` to run them against the live site instead. They cover the editor, the piano keyboards (including tapping on a phone), pattern length, undo, the top bar at every width from 320 to 1920 px, and the video tutorial player. The tests for the video itself are in [`tutorial/`](tutorial/README.md).

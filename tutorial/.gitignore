@@ -1,0 +1,14 @@
+# made by a recording run
+frames/
+voice/
+*.wav
+*.webm
+*.mp4
+*.png
+*.srt
+frames.ffconcat
+timeline.json
+final-song.json
+rec.log
+asm.log
+__pycache__/
