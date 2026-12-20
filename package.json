@@ -10,7 +10,10 @@
     "preview": "vite preview --port 4173",
     "format": "prettier --write \"src/**/*.{js,css}\" index.html \"*.md\"",
     "test": "sh tests/run.sh",
-    "mcp": "node mcp/server.js"
+    "mcp": "node mcp/server.js",
+    "build:cf": "vite build && node worker/build-pages.mjs",
+    "proxy": "node worker/sidecar.mjs",
+    "audit:proxy": "node worker/audit.mjs"
   },
   "license": "UNLICENSED",
   "devDependencies": {

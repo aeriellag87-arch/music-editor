@@ -16,16 +16,35 @@ export const PROVIDERS = {
     url: 'https://ollama.com',
     needsKey: true,
     model: 'gpt-oss:120b',
-    help: 'Make a key at ollama.com (Settings → Keys). If your browser can’t reach Ollama Cloud directly, sign in to Ollama on your computer (ollama signin) and use the local Ollama option with a cloud model such as gpt-oss:120b-cloud.',
+    via: 'proxy', // browsers usually can't call ollama.com directly, so it goes through the key proxy by default
+    help: 'Make a key at ollama.com (Settings → Keys). Browsers can’t usually call Ollama Cloud directly, so requests go through the key proxy below. Or sign in to Ollama on your computer (ollama signin) and use the local Ollama option with a cloud model such as gpt-oss:120b-cloud: then your key never leaves your computer.',
   },
   openrouter: {
     name: 'OpenRouter (API key)',
     url: 'https://openrouter.ai/api/v1',
     needsKey: true,
     model: 'openai/gpt-4o-mini',
+    via: 'direct',
     help: 'Make a key at openrouter.ai/keys. Any model there that supports tools works, from small free ones to the largest.',
   },
 };
+
+// The key proxy (worker/proxy.js): passes on only the key, the content type and the request, with your cookies, IP
+// address and browser details dropped. On the Cloudflare Pages copy of the editor it is the same site (/api); from
+// anywhere else the hosted copy is used, unless you point it at your own Worker or sidecar (node worker/sidecar.mjs).
+export const HOSTED_PROXY = 'https://music-editor-ed1.pages.dev/api';
+export const PROXY_SOURCE = 'https://github.com/aeriellag87-arch/music-editor/tree/main/worker';
+export const defaultProxy = () =>
+  typeof location !== 'undefined' && location.hostname.endsWith('.pages.dev') ? location.origin + '/api' : HOSTED_PROXY;
+export const proxyOf = (s) => (s.proxyUrl || defaultProxy()).replace(/\/+$/, '');
+export const viaProxy = (s) =>
+  s.provider !== 'ollama' && ((s.via && s.via[s.provider]) || PROVIDERS[s.provider].via) === 'proxy';
+// what the proxy says about itself (GET /): where it sends requests, what it passes on, where its source is
+export async function checkProxy(s) {
+  const r = await fetch(proxyOf(s) + '/');
+  if (!r.ok) throw new Error(`The proxy said ${r.status}`);
+  return r.json();
+}
 
 const KEY = 'musicEditor.assistant.v1';
 const SECRET = 'musicEditor.assistant.key.v1';
@@ -41,6 +60,8 @@ export function loadSettings() {
     provider: 'openrouter',
     urls: {},
     models: {},
+    via: {},
+    proxyUrl: '',
     remember: true,
     speak: false,
     temperature: 0.4,
@@ -62,7 +83,10 @@ export function saveSettings(s) {
     (s.remember ? sessionStorage : localStorage).removeItem(SECRET);
   } catch {}
 }
-export const urlOf = (s) => (s.urls[s.provider] || PROVIDERS[s.provider].url).replace(/\/+$/, '');
+export const urlOf = (s) =>
+  viaProxy(s)
+    ? proxyOf(s) + (s.provider === 'openrouter' ? '/openrouter/api/v1' : '/ollama')
+    : (s.urls[s.provider] || PROVIDERS[s.provider].url).replace(/\/+$/, '');
 export const modelOf = (s) => s.models[s.provider] || PROVIDERS[s.provider].model;
 export const keyOf = (s) => (s.keys && s.keys[s.provider]) || '';
 

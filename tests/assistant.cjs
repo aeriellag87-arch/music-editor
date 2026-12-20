@@ -106,6 +106,7 @@ const server = http.createServer((req, res) => {
   async function setup(provider, url, key, model) {
     await p.click('button[aria-label="Assistant settings"]');
     await p.selectOption('#asProv', provider);
+    if (provider !== 'ollama') await p.setChecked('#asViaProxy', false); // straight to the stand-in (proxy.cjs tests the proxy)
     await p.fill('#asUrl', url);
     await p.fill('#asKey', key);
     if (model) await p.fill('#asModelIn', model);

@@ -8,7 +8,8 @@ import { cleanSong } from '../engine/song.js';
 import { SB } from '../engine/song.js';
 import { playerIfAny } from '../audio.js';
 import { TOOLS, runTool, describeSong } from '../assistant/ops.js';
-import { PROVIDERS, loadSettings, saveSettings, listModels, runTurn, urlOf, modelOf, keyOf } from '../assistant/llm.js';
+import { PROVIDERS, loadSettings, saveSettings, listModels, runTurn, urlOf, modelOf, keyOf, viaProxy, proxyOf, defaultProxy, checkProxy, PROXY_SOURCE } from '../assistant/llm.js'; // prettier-ignore
+import { EL, voiceOf, elKey, listVoices, synth, transcribe, record } from '../assistant/voice.js';
 import { h, $, dialog, toast } from './dom.js';
 
 let S = loadSettings();
@@ -84,20 +85,20 @@ export function initAssistant(h_) {
   log = h('div', { class: 'asLog', role: 'log', 'aria-live': 'polite', 'aria-relevant': 'additions', 'aria-label': 'Conversation', tabindex: '0' }); // prettier-ignore
   input = h('textarea', { class: 'asInput', rows: 2, 'aria-label': 'Message the assistant', placeholder: 'Ask for music, e.g. “a slow sad tune in D minor”…' }); // prettier-ignore
   sendB = h('button', { class: 'btn main', type: 'submit' }, 'Send');
-  stopB = h('button', { class: 'btn danger', type: 'button', hidden: true, onclick: () => busy?.abort() }, 'Stop');
-  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  micB = h('button', { class: 'btn icon asMic', type: 'button', 'aria-label': 'Speak your message', 'aria-pressed': 'false', title: 'Speak (hold a conversation by voice)', hidden: !Rec, onclick: listen }, '🎤'); // prettier-ignore
-  speakB = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Read replies aloud', 'aria-pressed': String(!!S.speak), title: 'Read replies aloud', onclick: () => { S.speak = !S.speak; saveSettings(S); speakB.setAttribute('aria-pressed', String(S.speak)); if (!S.speak) speechSynthesis?.cancel(); toast(S.speak ? 'Replies will be read aloud' : 'Replies won’t be read aloud'); } }, '🔊'); // prettier-ignore
+  stopB = h('button', { class: 'btn danger', type: 'button', hidden: true, onclick: () => ((conversing = false), stopSpeaking(), busy?.abort()) }, 'Stop'); // prettier-ignore
+  micB = h('button', { class: 'btn icon asMic', type: 'button', 'aria-label': 'Speak your message (Ctrl+Shift+K)', 'aria-pressed': 'false', title: 'Speak (Ctrl+Shift+K). Press again to send now.', hidden: !canHear(), onclick: () => listen() }, '🎤'); // prettier-ignore
+  speakB = h('button', { class: 'btn icon', type: 'button', 'aria-label': 'Read replies aloud', 'aria-pressed': String(!!S.speak), title: 'Read replies aloud', onclick: () => { unlockAudio(); S.speak = !S.speak; saveSettings(S); speakB.setAttribute('aria-pressed', String(S.speak)); if (!S.speak) stopSpeaking(); toast(S.speak ? 'Replies will be read aloud' : 'Replies won’t be read aloud'); } }, '🔊'); // prettier-ignore
   statusEl = h('p', { class: 'asStatus', role: 'status' });
   const form = h(
     'form',
-    { class: 'asForm', onsubmit: (e) => (e.preventDefault(), send(input.value)) },
+    { class: 'asForm', onsubmit: (e) => (e.preventDefault(), unlockAudio(), send(input.value)) },
     input,
     h('div', { class: 'asBtns' }, micB, speakB, h('span', { class: 'grow' }), stopB, sendB),
   );
   input.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();
+      unlockAudio();
       send(input.value);
     }
     if (e.key === 'Escape') closePanel();
@@ -127,6 +128,11 @@ export function initAssistant(h_) {
   if (S.bridge?.auto && S.bridge.url) bridge.connect(S.bridge.url, S.bridge.code, true);
 }
 export const assistantOpen = () => panel && !panel.hidden;
+// open the assistant and start listening (Ctrl+Shift+K)
+export function talk() {
+  if (!assistantOpen()) openPanel();
+  if (!listening && canHear()) listen();
+}
 export function toggleAssistant() {
   if (assistantOpen()) closePanel();
   else openPanel();
@@ -137,6 +143,9 @@ function openPanel() {
   input.focus();
 }
 function closePanel() {
+  conversing = false;
+  listening?.stop(false);
+  stopSpeaking();
   panel.hidden = true;
   document.body.classList.remove('asOpen');
   document.getElementById('mAsk')?.focus();
@@ -147,7 +156,7 @@ function showModel() {
   if (!el) return;
   const ready = !p.needsKey || keyOf(S);
   el.textContent = ready
-    ? `${p.name.split(' (')[0]} · ${modelOf(S)}`
+    ? `${p.name.split(' (')[0]} · ${modelOf(S)}${viaProxy(S) ? ' · through the key proxy' : ''}`
     : `${p.name.split(' (')[0]}: add an API key in Settings to start`;
   el.classList.toggle('warn', !ready);
 }
@@ -162,7 +171,7 @@ function newChat() {
   input.focus();
 }
 
-function add(role, text, { tools = [], quiet = false } = {}) {
+function add(role, text, { tools = [], quiet = false, speak = S.speak } = {}) {
   const el = h('div', { class: 'asMsg r-' + role }, h('span', { class: 'sr' }, role === 'user' ? 'You: ' : role === 'error' ? 'Problem: ' : 'Assistant: '), h('div', { class: 'asText' }, text)); // prettier-ignore
   if (tools.length) {
     // edits, lookups (describe, list, get) and calls that failed and were tried again
@@ -189,16 +198,11 @@ function add(role, text, { tools = [], quiet = false } = {}) {
   if (quiet) el.setAttribute('aria-hidden', 'false');
   log.append(el);
   log.scrollTop = log.scrollHeight;
-  if (role === 'assistant' && S.speak && !quiet && window.speechSynthesis) {
-    speechSynthesis.cancel();
-    const u = new SpeechSynthesisUtterance(text);
-    if (S.voiceLang) u.lang = S.voiceLang;
-    speechSynthesis.speak(u);
-  }
+  if (role !== 'user' && speak && !quiet) speakNow(text);
   return el;
 }
 
-async function send(text) {
+async function send(text, { spoken = false } = {}) {
   text = String(text || '').trim();
   if (!text || busy) return;
   if (!assistantOpen()) openPanel();
@@ -225,17 +229,22 @@ async function send(text) {
       },
     });
     history = r.history.slice(-40);
-    add('assistant', r.reply, { tools });
+    add('assistant', r.reply, { tools, speak: S.speak || (spoken && voiceOf(S).handsFree) });
   } catch (e) {
     if (e.name === 'AbortError')
       add('error', 'Stopped.' + (tools.length ? ` ${tools.filter((t) => t.ok).length} changes were made; Ctrl+Z undoes them.` : '')); // prettier-ignore
-    else add('error', explain(e), { tools });
+    else add('error', explain(e), { tools, speak: S.speak || spoken });
   } finally {
     busy = null;
     sendB.disabled = false;
     stopB.hidden = true;
     statusEl.textContent = '';
     input.focus();
+  }
+  // hands-free: once the reply has been spoken, listen for the next thing
+  if (spoken && conversing && voiceOf(S).handsFree) {
+    await speaking;
+    if (conversing && assistantOpen() && !listening && !busy) listen();
   }
 }
 // errors in words a person can act on
@@ -256,29 +265,129 @@ function explain(e) {
   return 'Something went wrong: ' + m.slice(0, 300);
 }
 
-// talk instead of typing
-let rec = null;
-function listen() {
-  const Rec = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (rec) return rec.stop();
-  rec = new Rec();
+/* ---------- voice: speaking the replies, hearing you ---------- */
+let audioEl = null;
+let speaking = Promise.resolve();
+let speakAbort = null;
+const SILENT_WAV = 'data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQAAAAA=';
+const audio = () => audioEl || (audioEl = new Audio());
+// Some browsers (Safari) only let a page play sound it started in a click or key press; the replies come later, so
+// the one audio element is started (silently) on the first press, and reused.
+function unlockAudio() {
+  const a = audio();
+  if (a.dataset.unlocked) return;
+  a.dataset.unlocked = '1';
+  a.src = SILENT_WAV;
+  a.play().catch(() => {});
+}
+function stopSpeaking() {
+  speakAbort?.abort();
+  window.speechSynthesis?.cancel();
+  if (audioEl && !audioEl.paused) audioEl.pause();
+}
+// Speak a reply: with your ElevenLabs voice if you set one up, otherwise this browser's voice. Resolves when done.
+function speakNow(text) {
+  stopSpeaking();
+  const plain = String(text)
+    .replace(/[*_`#>|]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 2500);
+  const ac = (speakAbort = new AbortController());
+  const aborted = new Promise((res) => ac.signal.addEventListener('abort', res));
+  speaking = (async () => {
+    const v = voiceOf(S);
+    if (v.engine === 'elevenlabs' && elKey(S)) {
+      try {
+        const hadVoice = !!v.voiceId;
+        const blob = await synth(S, plain, ac.signal);
+        if (!hadVoice) saveSettings(S); // the first voice of the account was picked
+        if (ac.signal.aborted) return;
+        const a = audio();
+        const url = URL.createObjectURL(blob);
+        a.src = url;
+        await Promise.race([aborted, new Promise((res) => ((a.onended = a.onerror = res), a.play().catch(res)))]);
+        URL.revokeObjectURL(url);
+        return;
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        toast('ElevenLabs couldn’t speak (' + e.message + '), so this browser’s voice is used.');
+      }
+    }
+    if (!window.speechSynthesis) return;
+    await Promise.race([
+      aborted,
+      new Promise((res) => {
+        const u = new SpeechSynthesisUtterance(plain);
+        if (S.voiceLang) u.lang = S.voiceLang;
+        u.onend = u.onerror = res;
+        speechSynthesis.speak(u);
+      }),
+    ]);
+  })();
+  return speaking;
+}
+
+// Hearing: this browser's speech recognition, or ElevenLabs (Scribe) with your key – that one works in every browser.
+let listening = null; // { stop(keep) } while the microphone is on
+let conversing = false; // hands-free: keep listening after each reply
+const browserRec = () => window.SpeechRecognition || window.webkitSpeechRecognition;
+const elHears = () => !!(elKey(S) && window.MediaRecorder && navigator.mediaDevices) && (voiceOf(S).listen === 'elevenlabs' || !browserRec()); // prettier-ignore
+const canHear = () => !!browserRec() || elHears();
+const STOP_WORDS = /^(stop listening|stop|goodbye|bye|that'?s all|thank you,? that'?s all)[.!]?$/i;
+function micOn(on, text = '') {
+  micB.setAttribute('aria-pressed', String(on));
+  micB.classList.toggle('on', on);
+  statusEl.textContent = text;
+}
+function heard(text) {
+  text = String(text || '').trim();
+  if (!text) return ((conversing = false), micOn(false, 'I didn’t hear anything.'));
+  if (STOP_WORDS.test(text)) return ((conversing = false), micOn(false, 'Stopped listening.'));
+  send(text, { spoken: true });
+}
+async function listen() {
+  if (listening) return listening.stop(true); // pressed again: finish now and send
+  unlockAudio();
+  stopSpeaking();
+  conversing = true;
+  if (elHears()) {
+    micOn(true, 'Listening… stop talking to send, or press 🎤.');
+    try {
+      const r = await record();
+      listening = r;
+      const blob = await r.done;
+      listening = null;
+      if (!blob) return heard('');
+      micOn(true, 'Writing down what you said…');
+      const text = await transcribe(S, blob);
+      micOn(false);
+      input.value = text;
+      heard(text);
+    } catch (e) {
+      listening = null;
+      conversing = false;
+      micOn(false);
+      add('error', e.name === 'NotAllowedError' ? 'The microphone isn’t allowed for this site.' : 'ElevenLabs couldn’t hear that: ' + e.message); // prettier-ignore
+    }
+    return;
+  }
+  const rec = new (browserRec())();
   rec.lang = S.voiceLang || navigator.language || 'en-GB';
   rec.interimResults = true;
-  micB.setAttribute('aria-pressed', 'true');
-  micB.classList.add('on');
-  statusEl.textContent = 'Listening…';
+  micOn(true, 'Listening…');
   let final = '';
+  let keep = true;
+  listening = { stop: (k = true) => ((keep = k), rec.stop()) };
   rec.onresult = (e) => {
     let interim = '';
     for (const r of e.results) r.isFinal ? (final = r[0].transcript) : (interim += r[0].transcript);
     input.value = final || interim;
   };
   rec.onend = () => {
-    micB.setAttribute('aria-pressed', 'false');
-    micB.classList.remove('on');
-    statusEl.textContent = '';
-    rec = null;
-    if (final.trim()) send(final);
+    listening = null;
+    micOn(false);
+    if (keep) heard(final);
   };
   rec.onerror = (e) => (statusEl.textContent = e.error === 'not-allowed' ? 'The microphone isn’t allowed for this site.' : ''); // prettier-ignore
   rec.start();
@@ -308,6 +417,110 @@ async function settings() {
   const bAuto = h('input', { id: 'asBridgeAuto', type: 'checkbox' });
   const bState = h('p', { class: 'asTest', id: 'asBridgeState', role: 'status' }, bridge.state());
   const keyRow = h('label', { class: 'fld' }, 'API key', key);
+  // voice: ElevenLabs (your key, your voices) or this browser's own
+  const v0 = voiceOf(s);
+  const vEngine = h('select', { id: 'asVoiceEngine', 'aria-label': 'Voice for replies' }, h('option', { value: 'browser' }, 'This browser’s voice (free)'), h('option', { value: 'elevenlabs' }, 'ElevenLabs (your API key)')); // prettier-ignore
+  const vListen = h('select', { id: 'asListen', 'aria-label': 'Hearing what you say' }, h('option', { value: 'browser' }, browserRec() ? 'This browser’s speech recognition (free)' : 'This browser (can’t: use ElevenLabs)'), h('option', { value: 'elevenlabs' }, 'ElevenLabs Scribe (your API key; any browser)')); // prettier-ignore
+  const elKeyIn = h('input', { id: 'asElKey', type: 'password', 'aria-label': 'ElevenLabs API key', autocomplete: 'off', spellcheck: 'false' }); // prettier-ignore
+  const elVia = h('input', { id: 'asElProxy', type: 'checkbox' });
+  const elVoice = h('select', { id: 'asElVoice', 'aria-label': 'ElevenLabs voice' });
+  const elModel = h('input', { id: 'asElModel', list: 'asElModels', 'aria-label': 'ElevenLabs voice model', spellcheck: 'false' }); // prettier-ignore
+  const elStt = h('input', { id: 'asElStt', list: 'asElStts', 'aria-label': 'ElevenLabs speech to text model', spellcheck: 'false' }); // prettier-ignore
+  const handsFree = h('input', { id: 'asHandsFree', type: 'checkbox' });
+  const vTest = h('p', { class: 'asTest', id: 'asVoiceTest', role: 'status' });
+  let voices = [];
+  const showVoices = (sel) => {
+    elVoice.innerHTML = '';
+    const list = voices.length
+      ? voices
+      : sel
+        ? [{ id: sel, name: v0.voiceName || 'Your chosen voice', about: '' }]
+        : [];
+    if (!list.length) elVoice.append(h('option', { value: '' }, 'The first voice in your account (press “Load my voices”)')); // prettier-ignore
+    elVoice.append(...list.map((x) => h('option', { value: x.id }, x.name + (x.about ? ' — ' + x.about : ''))));
+    elVoice.value = sel || (list[0] ? list[0].id : '');
+  };
+  // the settings as they are in the dialog, for trying the voice before saving
+  const voiceNow = () => {
+    const name = voices.find((x) => x.id === elVoice.value)?.name || (elVoice.value === v0.voiceId ? v0.voiceName : '');
+    return {
+      ...s,
+      keys: { ...(s.keys || {}), elevenlabs: elKeyIn.value.trim() },
+      voice: { ...v0, engine: vEngine.value, listen: vListen.value, voiceId: elVoice.value, voiceName: name, model: elModel.value.trim() || EL.model, stt: elStt.value.trim() || EL.stt, via: elVia.checked ? 'proxy' : 'direct', handsFree: handsFree.checked }, // prettier-ignore
+    };
+  };
+  const loadVoices = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+    vTest.textContent = 'Asking ElevenLabs…';
+    try {
+      const keepSel = elVoice.value;
+      voices = await listVoices(voiceNow());
+      showVoices(voices.some((x) => x.id === keepSel) ? keepSel : voices[0]?.id);
+      vTest.textContent = `${voices.length} voices. Pick one, then “Hear this voice”.`;
+    } catch (e) {
+      vTest.textContent = /401/.test(e.message) ? 'ElevenLabs didn’t accept that key.' : 'Couldn’t load the voices: ' + e.message; // prettier-ignore
+    }
+  } }, 'Load my voices'); // prettier-ignore
+  const preview = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+    unlockAudio();
+    vTest.textContent = 'Getting the voice…';
+    try {
+      const sv = voiceNow();
+      const blob = await synth(sv, `Hello! I’m ${sv.voice.voiceName || 'your assistant'}. Tell me what music you’d like.`); // prettier-ignore
+      const a = audio();
+      a.src = URL.createObjectURL(blob);
+      await a.play();
+      vTest.textContent = 'Playing the voice.';
+    } catch (e) {
+      vTest.textContent = 'Couldn’t play the voice: ' + e.message;
+    }
+  } }, 'Hear this voice'); // prettier-ignore
+  const elBox = h(
+    'fieldset',
+    { class: 'asProxy', id: 'asElBox' },
+    h('legend', {}, 'ElevenLabs'),
+    h('label', { class: 'fld' }, 'ElevenLabs API key (from elevenlabs.io → API keys)', elKeyIn),
+    h('label', { class: 'chk' }, elVia, ' Send ElevenLabs requests through the key proxy'),
+    h('label', { class: 'fld' }, 'Voice', elVoice),
+    h('div', { class: 'row' }, loadVoices, preview),
+    vTest,
+    h('label', { class: 'fld' }, 'Voice model (eleven_flash_v2_5 starts talking fastest)', elModel, h('datalist', { id: 'asElModels' }, ...EL.models.map((m) => h('option', { value: m })))), // prettier-ignore
+    h('label', { class: 'fld' }, 'Speech to text model', elStt, h('datalist', { id: 'asElStts' }, ...EL.stts.map((m) => h('option', { value: m })))), // prettier-ignore
+  );
+  const showEl = () => (elBox.hidden = vEngine.value !== 'elevenlabs' && vListen.value !== 'elevenlabs');
+  vEngine.addEventListener('change', showEl);
+  vListen.addEventListener('change', showEl);
+  vEngine.value = v0.engine;
+  vListen.value = v0.listen;
+  elKeyIn.value = (s.keys || {}).elevenlabs || '';
+  elVia.checked = v0.via === 'proxy';
+  elModel.value = v0.model;
+  elStt.value = v0.stt;
+  handsFree.checked = !!v0.handsFree;
+  showVoices(v0.voiceId);
+  showEl();
+  // the key proxy (worker/proxy.js), for the providers with keys
+  const via = h('input', { id: 'asViaProxy', type: 'checkbox' });
+  const pUrl = h('input', { id: 'asProxyUrl', type: 'url', placeholder: defaultProxy(), 'aria-label': 'Key proxy address', spellcheck: 'false' }); // prettier-ignore
+  const pCheck = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+    keep();
+    test.textContent = 'Asking the proxy…';
+    try {
+      const a = await checkProxy(s);
+      const name = s.provider === 'openrouter' ? 'openrouter' : 'ollama';
+      test.textContent = `The proxy at ${proxyOf(s)} passes on only ${((a.passes_on || {})[name] || []).join(', ')} to ${((a.forwards || {})[name] || []).join(' and ')}; it says it logs ${a.logs || '?'}. Its code: ${a.source}. To be sure, run your own copy (see that page).`; // prettier-ignore
+    } catch (e) {
+      test.textContent = 'Couldn’t reach the proxy: ' + explain(e);
+    }
+  } }, 'Check the proxy'); // prettier-ignore
+  const proxyBox = h(
+    'fieldset',
+    { class: 'asProxy' },
+    h('legend', {}, 'Key proxy'),
+    h('label', { class: 'chk' }, via, ' Send requests through the key proxy'),
+    h('p', { class: 'asHelp' }, 'It passes on only your key, the content type and the request itself. Your cookies, IP address and browser details are dropped, and it keeps no logs. ', h('a', { href: PROXY_SOURCE, target: '_blank', rel: 'noopener' }, 'Read its code, check it, or run your own'), ' (a free Cloudflare Worker, or “node worker/sidecar.mjs” on your computer).'), // prettier-ignore
+    h('label', { class: 'fld' }, 'Proxy address (empty: the hosted one)', pUrl),
+    h('div', { class: 'row' }, pCheck),
+  );
   const fill = () => {
     const p = PROVIDERS[s.provider];
     prov.value = s.provider;
@@ -316,6 +529,9 @@ async function settings() {
     keyRow.firstChild.textContent = p.needsKey ? 'API key' : 'API key (only if your Ollama needs one)';
     model.value = s.models[s.provider] || p.model;
     help.textContent = p.help;
+    proxyBox.hidden = s.provider === 'ollama';
+    via.checked = viaProxy(s);
+    url.disabled = via.checked && !proxyBox.hidden;
     list.innerHTML = '';
     test.textContent = '';
   };
@@ -324,10 +540,14 @@ async function settings() {
       url.value.trim() && url.value.trim() !== PROVIDERS[s.provider].url ? url.value.trim() : undefined;
     s.keys = { ...(s.keys || {}), [s.provider]: key.value.trim() };
     s.models[s.provider] = model.value.trim() || PROVIDERS[s.provider].model;
+    if (s.provider !== 'ollama') s.via = { ...(s.via || {}), [s.provider]: via.checked ? 'proxy' : 'direct' };
+    s.proxyUrl = pUrl.value.trim();
   };
+  via.addEventListener('change', () => (url.disabled = via.checked));
   prov.addEventListener('change', () => (keep(), (s.provider = prov.value), fill()));
   fill();
   remember.checked = !!s.remember;
+  pUrl.value = s.proxyUrl || '';
   temp.value = s.temperature;
   speak.checked = !!s.speak;
   lang.value = s.voiceLang || '';
@@ -361,12 +581,17 @@ async function settings() {
       h('label', { class: 'chk' }, remember, ' Remember keys in this browser (localStorage); off: forget them when the tab closes'),
       h('button', { class: 'btn sm', type: 'button', onclick: () => { key.value = ''; s.keys = { ...(s.keys || {}), [s.provider]: '' }; test.textContent = 'Key removed; press Save.'; } }, 'Forget this key'),
     ), // prettier-ignore
+    proxyBox,
     h('label', { class: 'fld' }, 'Model', model, list),
     h('div', { class: 'row' }, load),
     test,
     h('label', { class: 'fld' }, 'Creativity', temp),
-    h('h3', {}, 'Accessibility'),
+    h('h3', {}, 'Voice'),
     h('label', { class: 'chk' }, speak, ' Read replies aloud'),
+    h('label', { class: 'fld' }, 'Voice for replies', vEngine),
+    h('label', { class: 'fld' }, 'Hearing what you say (🎤 or Ctrl+Shift+K)', vListen),
+    h('label', { class: 'chk' }, handsFree, ' Hands-free: after each spoken reply, listen again (say “stop listening” to end)'), // prettier-ignore
+    elBox,
     h('label', { class: 'fld' }, 'Language for speaking and listening', lang),
     h('h3', {}, 'MCP bridge'),
     h('p', { class: 'asHelp' }, 'Let an AI app on this computer (Claude Desktop, an IDE, any MCP client) use this editor through the Music Editor MCP server. Start it with “node mcp/server.js --bridge” (see the README), then enter the pairing code it shows.'), // prettier-ignore
@@ -375,7 +600,11 @@ async function settings() {
     h('label', { class: 'chk' }, bAuto, ' Connect automatically when the editor opens'),
     h('div', { class: 'row' }, connect, h('button', { class: 'btn sm', type: 'button', onclick: () => (bridge.close(), (bState.textContent = bridge.state())) }, 'Disconnect')), // prettier-ignore
     bState,
-    h('p', { class: 'asHelp' }, 'Your keys are only sent to the provider you pick, straight from this browser.'),
+    h(
+      'p',
+      { class: 'asHelp' },
+      'Your keys are only sent to the provider you pick: straight from this browser, or through the key proxy if it is ticked.',
+    ),
   );
   const ok = await dialog('Assistant settings', body, [
     { label: 'Cancel', value: null },
@@ -387,10 +616,14 @@ async function settings() {
   s.temperature = +temp.value;
   s.speak = speak.checked;
   s.voiceLang = lang.value.trim();
+  const sv = voiceNow();
+  s.keys = sv.keys;
+  s.voice = sv.voice;
   s.bridge = { url: bUrl.value.trim(), code: bCode.value.trim(), auto: bAuto.checked };
   S = s;
   saveSettings(S);
   speakB.setAttribute('aria-pressed', String(!!S.speak));
+  micB.hidden = !canHear();
   showModel();
   toast('Assistant settings saved');
 }

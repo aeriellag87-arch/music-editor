@@ -112,13 +112,33 @@ It's designed to be used without seeing the screen or using a mouse:
 
 Choose a provider in **Assistant → Settings**:
 
-| Provider           | What to enter                                                                                                                                                                                                                                        |
-| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **OpenRouter**     | An API key from openrouter.ai/keys. This gives you any model that supports tools, including free ones. **Test & list models** shows which ones support tools.                                                                                        |
-| **Ollama Cloud**   | An API key from ollama.com. If your browser can't reach Ollama Cloud directly, sign in to Ollama on your computer (`ollama signin`) and use the local option with a cloud model such as `gpt-oss:120b-cloud`.                                        |
-| **Ollama (local)** | The address, `http://localhost:11434` by default. Ollama must allow this site: start it with `OLLAMA_ORIGINS=https://aeriellag87-arch.github.io` (or `*`). Use a model that can use tools, such as `llama3.1`, `qwen3`, `mistral-nemo` or `gpt-oss`. |
+| Provider           | What to enter                                                                                                                                                                                                                                                 |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **OpenRouter**     | An API key from openrouter.ai/keys. This gives you any model that supports tools, including free ones. **Test & list models** shows which ones support tools.                                                                                                 |
+| **Ollama Cloud**   | An API key from ollama.com. Requests go through the key proxy (below) by default. Or sign in to Ollama on your computer (`ollama signin`) and use the local option with a cloud model such as `gpt-oss:120b-cloud`; then your key never leaves your computer. |
+| **Ollama (local)** | The address, `http://localhost:11434` by default. Ollama must allow this site: start it with `OLLAMA_ORIGINS=https://aeriellag87-arch.github.io` (or `*`). Use a model that can use tools, such as `llama3.1`, `qwen3`, `mistral-nemo` or `gpt-oss`.          |
 
-API keys are stored in this browser's **localStorage**, one per provider, so they're there next time. Untick **Remember** to keep them only until the tab closes, or press **Forget this key**. Keys are sent only to the provider they belong to, straight from your browser. There's no server in between.
+API keys are stored in this browser's **localStorage**, one per provider, so they're there next time. Untick **Remember** to keep them only until the tab closes, or press **Forget this key**. Keys are sent only to the provider they belong to: straight from your browser, or through the key proxy when it's ticked.
+
+### Voice: talk to it, and hear it answer
+
+- **Talk:** press 🎤 or **Ctrl+Shift+K** and say what you want. It sends when you stop talking, or you can press 🎤 again.
+- **Hands-free:** after each spoken reply it listens again. Say "stop listening" to end.
+- **Hear replies:** with 🔊 on, replies are read aloud.
+
+Both work with this browser's own speech. For more natural voices, and for hearing you in any browser (Firefox has no speech recognition of its own), add an **ElevenLabs** API key in **Assistant → Settings → Voice**:
+
+- **Load my voices** lists the voices in your ElevenLabs account, including ones you cloned or added from their library.
+- **Hear this voice** plays a sample.
+- The voice model defaults to `eleven_flash_v2_5`, which starts talking fastest.
+- Speech to text uses ElevenLabs Scribe (`scribe_v2`).
+- The key is stored with your other keys and sent only to ElevenLabs, either directly or through the key proxy. If ElevenLabs can't speak (wrong key, no credit), the assistant says so and uses the browser's voice instead.
+
+### The key proxy, and the copy on Cloudflare
+
+The editor is also hosted at **https://music-editor-ed1.pages.dev**, together with a small key proxy at `/api`. The proxy passes on only your key, the content type and the request. It drops your cookies, IP address and browser details, and it keeps no logs. Ollama Cloud uses it by default, because browsers can't usually call Ollama Cloud directly. You can tick it for OpenRouter and ElevenLabs too.
+
+The code is short. You can check it with `node worker/audit.mjs` (offline) and `node worker/verify.mjs` (against the live copy), or run your own copy: as a free Worker, or with `npm run proxy` on your own computer. [`worker/README.md`](worker/README.md) explains what these checks prove and what they can't.
 
 ### Other AI apps (MCP)
 
@@ -145,4 +165,4 @@ npx vite preview --port 4173
 npm test
 ```
 
-Add `URL=https://aeriellag87-arch.github.io/music-editor/` to run them against the live site instead. They cover the editor, the piano keyboards (including tapping on a phone), pattern length, undo, the top bar at every width from 320 to 1920 px, the video tutorial player, the assistant (against stand-in OpenRouter and Ollama servers) and the MCP server (stdio, HTTP with tokens, and the bridge to the editor). The tests for the video itself are in [`tutorial/`](tutorial/README.md).
+Add `URL=https://aeriellag87-arch.github.io/music-editor/` to run them against the live site instead. They cover the editor, the piano keyboards (including tapping on a phone), pattern length, undo, the top bar at every width from 320 to 1920 px, the video tutorial player, the assistant (against stand-in OpenRouter and Ollama servers), voice control with ElevenLabs (with a fake microphone), the key proxy and the MCP server (stdio, HTTP with tokens, and the bridge to the editor). The tests for the video itself are in [`tutorial/`](tutorial/README.md).

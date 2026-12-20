@@ -28,7 +28,7 @@ import { initInst } from './ui/inst.js';
 import { initMixer, drawMeters, meter } from './ui/mixer.js';
 import { initLoops } from './ui/loops.js';
 import { tutorial } from './ui/tutorial.js';
-import { initAssistant, toggleAssistant } from './ui/assistant.js';
+import { initAssistant, toggleAssistant, talk } from './ui/assistant.js';
 import { initKeys, togglePiano, enableMidi, midiOn, recFinish } from './ui/keys.js';
 import { browse, newSong, saveSong, importFile, openFile, exportAs, openDemo } from './ui/library.js';
 
@@ -241,6 +241,7 @@ function helpMenu(at) {
   menu(
     [
       { label: 'Ask the assistant', key: 'Ctrl+K', action: toggleAssistant },
+      { label: 'Talk to the assistant', key: 'Ctrl+Shift+K', action: talk },
       { label: 'Watch the video tutorial', action: watch },
       { label: 'Keyboard shortcuts & how-to', key: '?', action: help },
       { label: 'Open a demo song', action: browse },
@@ -270,6 +271,7 @@ function help() {
     ['Ctrl+Z · Ctrl+Y', 'Undo · redo'],
     ['Ctrl+S · Ctrl+O', 'Save · songs & demos'],
     ['Ctrl+K', 'Ask the assistant (type or speak; it can describe the song in words)'],
+    ['Ctrl+Shift+K', 'Talk to the assistant: it listens, answers out loud, and (hands-free) listens again'],
     ['1 2 3 4 (keys off) / Alt+1–4', 'Pattern · instrument · mixer · loops'],
     ['Z–M, Q–P rows', 'Play notes (⌨ Keys on); - and = change octave'],
     ['Del · Ctrl+D · Ctrl+C/X/V', 'Delete · duplicate · copy/cut/paste (clips or notes)'],
@@ -347,6 +349,10 @@ function shortcuts(e) {
   const mod = e.ctrlKey || e.metaKey;
   const k = e.key;
   const lk = k.toLowerCase();
+  if (mod && e.shiftKey && lk === 'k') {
+    e.preventDefault();
+    return talk();
+  }
   if (mod && lk === 'k') {
     e.preventDefault();
     return toggleAssistant();
