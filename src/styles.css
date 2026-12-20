@@ -1499,3 +1499,6 @@ input.vert {
   padding: 3px 4px;
   white-space: normal;
 }
+.asMsg .asText {
+  white-space: pre-wrap;
+}

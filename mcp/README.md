@@ -74,6 +74,7 @@ Without the bridge, the song lives in the server. Use `save_song_file` to keep i
 ## Tools
 
 - **Reading:**
+  - `check_song`: what is still missing (silent tracks, empty patterns, parts that play too little).
   - `describe_song`: the whole song in plain words.
   - `describe_pattern`: notes in words, or a drum grid.
   - `get_song_json`, `list_instruments`, `list_loops`, `list_drums`.

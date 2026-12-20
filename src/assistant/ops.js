@@ -279,6 +279,33 @@ function sections(song) {
   return out.map((s) => ({ ...s, tracks: s.key ? s.key.split(',').map(Number) : [] }));
 }
 
+// What still needs doing before a song is finished, in words the model can act on ([] when nothing is missing).
+// The assistant uses this to send the model back to work when it stops early ("Done." after two empty tracks).
+export function songGaps(song, { full = false } = {}) {
+  const gaps = [];
+  if (!song.tracks.length) return ['The song has no tracks yet: add_track for drums, bass, chords and a melody.'];
+  const playing = (t) => t.clips.filter((c) => (song.pats[c.p]?.notes.length || 0) > 0);
+  song.tracks.forEach((t, i) => {
+    const name = `Track ${i + 1} “${t.name}”`;
+    if (!t.clips.length) return gaps.push(`${name} has nothing placed, so it is silent: create_pattern with track: ${i + 1} and repeat_to_bar: ${song.bars}, then fill it with ${t.inst.kit ? 'add_drum_pattern' : 'add_melody or add_chords'}.`); // prettier-ignore
+    const empty = [...new Set(t.clips.filter((c) => !(song.pats[c.p]?.notes.length > 0)).map((c) => c.p))];
+    for (const p of empty) gaps.push(`Pattern ${p + 1} “${song.pats[p]?.name}” on ${name} has no notes: fill it with ${t.inst.kit ? 'add_drum_pattern' : 'add_melody or add_chords'}.`); // prettier-ignore
+    const bars = new Set();
+    for (const c of playing(t))
+      for (let b = Math.floor(c.at / SB); b < Math.ceil((c.at + c.len) / SB); b++) bars.add(b);
+    if (playing(t).length && song.bars >= 4 && bars.size < song.bars / 2)
+      gaps.push(`${name} plays only ${plural(bars.size, 'bar')} of ${song.bars}: place its patterns across the song (place_pattern with repeat, or copy_bars), with a variation for later sections.`); // prettier-ignore
+  });
+  if (full) {
+    const parts = song.tracks.filter((t) => playing(t).length);
+    if (parts.length < 4) gaps.push(`Only ${plural(parts.length, 'track')} with notes: a full, detailed song usually has drums, bass, chords or a pad, and a lead melody (and maybe an arpeggio or counter-melody).`); // prettier-ignore
+    const pats = new Set(song.tracks.flatMap((t) => playing(t).map((c) => c.p)));
+    if (song.bars >= 8 && pats.size < song.tracks.length + 1)
+      gaps.push('Every part repeats one pattern the whole way: add variation, such as a different chorus pattern, a drum fill at the end of sections, or a melody that changes in the second half.'); // prettier-ignore
+  }
+  return gaps;
+}
+
 export function describeSong(song) {
   const secs = song.bars * SB * stepDur(song);
   const time = secs >= 60 ? `${Math.floor(secs / 60)} min ${Math.round(secs % 60)} s` : `${Math.round(secs)} seconds`;
@@ -341,6 +368,18 @@ export const TOOLS = [
     description: 'Describe the whole song in plain words: tempo, key, length, every track (what instrument, where it plays, its notes range), and how the song unfolds bar by bar. Use this first to see what is there, and to tell someone who cannot see the screen what the song is like.', // prettier-ignore
     params: S({}),
     run: (ctx) => describeSong(ctx.song),
+  },
+  {
+    name: 'check_song',
+    title: 'Check the song is finished',
+    description: 'List what is still missing: silent tracks, empty patterns, parts that play too little of the song, and (with full: true) whether it has enough parts and variation for a full song. Call it before you say you are done.', // prettier-ignore
+    params: S({ full: { type: 'boolean', description: 'Also check it is a full song: four or more parts and some variation.' } }), // prettier-ignore
+    run: (ctx, a) => {
+      const gaps = songGaps(ctx.song, { full: !!a.full });
+      return gaps.length
+        ? 'Still to do:\n- ' + gaps.join('\n- ')
+        : 'Nothing missing: every track plays notes across the song.';
+    },
   },
   {
     name: 'describe_pattern',
@@ -989,12 +1028,14 @@ export function songContext(song = blankSong()) {
 // what a model is told about the editor before it starts
 export const SYSTEM_PROMPT = `You are the assistant inside Music Editor, a music sequencer in the browser. You help people make music by calling tools that edit the song they have open. Many people using you are blind, have low vision, or cannot use a mouse, so:
 - Do the work with tools rather than telling the person how to click.
-- After changes, say in one or two short sentences what you made, in plain words (no tables, no markdown, no emoji): instruments, where it plays, how it sounds. Offer to play it.
+- Finish the job before you answer. When asked for a song, make a complete one: drums, bass, chords or a pad, and a melody, every part filled with notes and placed across the whole song, with some variation (an intro, a different chorus or second half, a drum fill, an ending). Adding a track or an empty pattern makes no sound: a track only plays once a pattern on it has notes. Call many tools at once and keep going until it is done; there is no hurry and no limit to stop at.
+- When the person asks for detail, go further: more parts (arpeggio, counter-melody, percussion), sections that differ, changes in velocity, and mixing (volume, pan, reverb).
+- When you have finished, say in two to four short sentences what you made, in plain words (no tables, no markdown, no emoji): the instruments, how the song unfolds, how it sounds. Offer to play it.
 - When asked what the song is like, call describe_song (and describe_pattern for detail) and explain it in words.
 - If a tool says something went wrong, fix the arguments and try again.
 
 How songs work: a song has tracks, one instrument each. Patterns hold notes; placing a pattern on a track at a bar makes a clip, and a clip longer than its pattern repeats it. 4/4 time, 16 steps a bar, bars and beats counted from 1. Notes are names with octaves (A4 is the A above middle C, C4 is middle C); drums are names (kick, snare, hat, open hat, clap…).
-A good way to build a song: new_song (or set_song) → add_track (drums808, then bass, keys or pad, then a lead) → create_pattern with track and repeat_to_bar → add_drum_pattern / add_melody / add_chords → describe_song to check → play.
+A good way to build a song: new_song (or set_song) → add_track for each part (drums808, then bass, keys or pad, then a lead) → create_pattern with track and repeat_to_bar for each → add_drum_pattern / add_melody / add_chords to fill every pattern → more patterns for other sections, placed with place_pattern → check_song with full: true → fix what it lists → then answer.
 Keep bass in octaves 1–2, chords in 3–4, melodies in 4–5. Stay in the song's key unless asked.`;
 
 export { NOTE_NAMES };

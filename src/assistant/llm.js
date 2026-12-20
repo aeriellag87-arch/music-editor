@@ -1,7 +1,7 @@
 // The assistant's language model, through LangChain: a local Ollama, Ollama Cloud (an API key), or OpenRouter (an
 // API key, hundreds of models). The model gets the editor's tools (ops.js) and runs them in a loop until it has an
 // answer. LangChain is loaded only when the assistant is first used, so the editor itself stays small.
-import { SYSTEM_PROMPT, toolDefs, runTool } from './ops.js';
+import { SYSTEM_PROMPT, toolDefs, runTool, songGaps, describeSong } from './ops.js';
 
 export const PROVIDERS = {
   ollama: {
@@ -220,12 +220,21 @@ export async function runTurn(
   history,
   userText,
   ctx,
-  { onEvent = () => {}, signal, maxSteps = 16, forApp = true } = {},
+  { onEvent = () => {}, signal, maxSteps = 40, maxNudges = 3, forApp = true } = {},
 ) {
   const { SystemMessage, HumanMessage, AIMessage, ToolMessage } = await import('@langchain/core/messages');
   const model = (await chatModel(s)).bindTools(toolDefs(forApp));
   const msgs = [new SystemMessage(SYSTEM_PROMPT + `\n\nThe song open now:\n${describeBrief(ctx)}`), ...history.map(toLc), new HumanMessage(userText)]; // prettier-ignore
   const added = [{ role: 'user', content: userText }];
+  // Models often stop early ("Done." after adding two empty tracks). When they stop, the song is checked: if a
+  // track is silent, a pattern is empty or a part covers too little of it, the model is told exactly what is
+  // missing and carries on (a few times at most).
+  const building = /\b(make|create|write|compose|build|new|generate|produce|arrange|add|extend|finish|fill|song|beat|tune|melody|track|detail)/i.test(userText); // prettier-ignore
+  // "a full song": asked for detail, or for a song without saying which parts (then four parts and variation)
+  const named = /\b(beat|drum|bass|chord|melod|piano|pad|lead|string|arp|guitar|synth|keys|organ|flute|bell|brass)/i.test(userText); // prettier-ignore
+  const full = /\b(make|create|write|compose|build|new|generate|produce)\b/i.test(userText) && (/\b(detail|full|complete|whole|proper|rich|lots|layer)/i.test(userText) || (/\b(song|tune|piece|track)\b/i.test(userText) && !named)); // prettier-ignore
+  let changes = 0;
+  let nudges = 0;
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
     onEvent({ type: 'thinking', step });
@@ -234,16 +243,33 @@ export async function runTurn(
     const calls = ai.tool_calls || [];
     const text = textOf(ai.content);
     added.push({ role: 'assistant', content: text, tool_calls: calls.map((c) => ({ id: c.id, name: c.name, args: c.args })) }); // prettier-ignore
-    if (!calls.length) return { reply: text || 'Done.', history: [...history, ...added] };
+    if (!calls.length) {
+      const gaps = building && (changes || full) ? songGaps(ctx.song, { full }) : [];
+      const terse = changes > 0 && text.replace(/[^a-z]/gi, '').length < 30;
+      if ((gaps.length || terse) && nudges < maxNudges) {
+        nudges++;
+        const note = gaps.length
+          ? `[Editor check, not from the person] The song isn’t finished yet:\n- ${gaps.join('\n- ')}\nKeep going with tools until these are done (call several at once), then describe what you made.` // prettier-ignore
+          : '[Editor check, not from the person] Now tell the person, in two to four short sentences, what you made: the instruments, how the song unfolds and how it sounds. Offer to play it.'; // prettier-ignore
+        onEvent({ type: 'nudge', gaps, text: gaps.length ? `Not finished yet, carrying on: ${gaps[0]}` : 'Describing what it made…' }); // prettier-ignore
+        msgs.push(new HumanMessage(note));
+        added.push({ role: 'user', content: note });
+        continue;
+      }
+      // still nothing said about the work: say what the song has now
+      const reply = terse || !text ? (changes ? 'Here is the song now. ' + describeSong(ctx.song) : text || 'Done.') : text; // prettier-ignore
+      return { reply, history: [...history, ...added] };
+    }
     for (const c of calls) {
       const r = await runTool(ctx, c.name, c.args);
+      if (r.ok && !/^(describe|list|get|check)_/.test(c.name)) changes++;
       onEvent({ type: 'tool', name: c.name, args: c.args, ...r });
       const id = c.id || `call_${step}_${c.name}`;
       msgs.push(new ToolMessage({ content: (r.ok ? '' : 'Error: ') + r.text, tool_call_id: id, name: c.name }));
       added.push({ role: 'tool', content: (r.ok ? '' : 'Error: ') + r.text, tool_call_id: id, name: c.name });
     }
   }
-  return { reply: 'I stopped after many steps. Ask me to carry on if there is more to do.', history: [...history, ...added] }; // prettier-ignore
+  return { reply: `I made ${changes} changes and stopped to check in. ${describeSong(ctx.song)}\nSay “carry on” if you’d like more.`, history: [...history, ...added] }; // prettier-ignore
 
   function toLc(m) {
     if (m.role === 'user') return new HumanMessage(m.content);

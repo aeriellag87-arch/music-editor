@@ -201,7 +201,7 @@ function add(role, text, { tools = [], quiet = false, speak = S.speak } = {}) {
   const el = h('div', { class: 'asMsg r-' + role }, h('span', { class: 'sr' }, role === 'user' ? 'You: ' : role === 'error' ? 'Problem: ' : 'Assistant: '), h('div', { class: 'asText' }, text)); // prettier-ignore
   if (tools.length) {
     // edits, lookups (describe, list, get) and calls that failed and were tried again
-    const look = (t) => /^(describe|list|get)_/.test(t.name);
+    const look = (t) => /^(describe|list|get|check)_/.test(t.name);
     const changes = tools.filter((t) => t.ok && !look(t)).length;
     const looked = tools.filter((t) => t.ok && look(t)).length;
     const failed = tools.length - changes - looked;
@@ -244,14 +244,17 @@ async function send(text, { spoken = false } = {}) {
   stopB.hidden = false;
   const tools = [];
   statusEl.textContent = 'Thinking…';
+  let carrying = '';
   try {
     const r = await runTurn(S, history, text, appCtx, {
       signal: busy.signal,
       onEvent: (e) => {
         if (e.type === 'tool') {
           tools.push(e);
+          carrying = '';
           statusEl.textContent = (e.ok ? 'Working: ' : 'Retrying: ') + e.text.split('\n')[0];
-        } else statusEl.textContent = 'Thinking…';
+        } else if (e.type === 'nudge') statusEl.textContent = carrying = e.text;
+        else statusEl.textContent = carrying || 'Thinking…'; // "carrying on: …" stays up while the model thinks
       },
     });
     history = r.history.slice(-40);

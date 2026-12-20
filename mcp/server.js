@@ -193,7 +193,7 @@ function makeServer(key = 'local', clientName = () => 'An AI app') {
   const call = async (name, args) => {
     if (bridge.ws && key === 'local') return viaBridge(name, args, clientName());
     const r = await runTool(c(), name, args);
-    if (r.ok && c().file && !/^(describe|list|get)_/.test(name)) fs.writeFileSync(c().file, JSON.stringify(c().song, null, 1)); // prettier-ignore
+    if (r.ok && c().file && !/^(describe|list|get|check)_/.test(name)) fs.writeFileSync(c().file, JSON.stringify(c().song, null, 1)); // prettier-ignore
     return r;
   };
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
@@ -204,7 +204,7 @@ function makeServer(key = 'local', clientName = () => 'An AI app') {
       inputSchema: t.params,
       annotations: {
         title: t.title,
-        readOnlyHint: /^(describe|list|get)_/.test(t.name),
+        readOnlyHint: /^(describe|list|get|check)_/.test(t.name),
         destructiveHint: /^(new_song|remove_|open_)/.test(t.name),
         openWorldHint: false,
       },

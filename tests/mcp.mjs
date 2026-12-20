@@ -37,7 +37,7 @@ const c = await stdioClient();
 const info = c.getServerVersion();
 check(`the server introduces itself (${info.name} ${info.version}) with instructions for the model`, info.name === 'music-editor' && /16 steps a bar/.test(c.getInstructions() || '')); // prettier-ignore
 const { tools } = await c.listTools();
-check(`it lists ${tools.length} tools, each with a JSON Schema`, tools.length === 34 && tools.every((t) => t.inputSchema?.type === 'object')); // prettier-ignore
+check(`it lists ${tools.length} tools, each with a JSON Schema`, tools.length === 35 && tools.every((t) => t.inputSchema?.type === 'object')); // prettier-ignore
 check('read-only and destructive tools are marked for clients that ask before acting', tools.find((t) => t.name === 'describe_song').annotations.readOnlyHint && tools.find((t) => t.name === 'remove_track').annotations.destructiveHint); // prettier-ignore
 const call = async (name, args = {}) => c.callTool({ name, arguments: args });
 const steps = [
