@@ -291,14 +291,18 @@ export function songGaps(song, { full = false, melodies = 0, parts = 0 } = {}) {
       ? `add_drum_pattern {"pattern": ${p}, "grid": {"kick": "x---x---x---x---", "snare": "----x-------x---", "hat": "x-x-x-x-x-x-x-x-"}}`
       : `add_melody {"pattern": ${p}, "melody": "<notes in ${keyText(song)}, e.g. ${exampleLine(song, t)}>"}`;
   if (!song.tracks.length) return ['The song has no tracks yet: add_track for drums, bass, chords and a melody.'];
-  const hasNotes = (c) => (song.pats[c.p]?.notes.length || 0) > 0;
+  const hasNotes = (c) => (song.pats[c.p]?.notes || []).some((n) => n[0] < c.len);
   const playing = (t) => t.clips.filter(hasNotes);
   song.tracks.forEach((t, i) => {
     const name = `Track ${i + 1} “${t.name}”`;
     if (!t.clips.length)
       return gaps.push(`${name} is silent (nothing placed). Next: create_pattern {"track": ${i + 1}, "name": "${t.name} part", "bars": 4, "repeat_to_bar": ${bars}}, then ${fillHint(t, '<the number it returns>')}.`); // prettier-ignore
     const empty = [...new Set(t.clips.filter((c) => !hasNotes(c)).map((c) => c.p))];
-    for (const p of empty) gaps.push(`Pattern ${p + 1} “${song.pats[p]?.name}” on ${name} has no notes, so it is silent. Next: ${fillHint(t, p + 1)}.`); // prettier-ignore
+    for (const p of empty)
+      if (song.pats[p]?.notes.length) {
+        const c = t.clips.find((c) => c.p === p && !hasNotes(c));
+        gaps.push(`Pattern ${p + 1} “${song.pats[p].name}” on ${name} is silent where it is placed (bar ${c.at / SB + 1}): its notes start at pattern bar ${Math.floor(song.pats[p].notes[0][0] / SB) + 1}, after the clip ends, because song bars were used inside the pattern. Next: remove_notes {"pattern": ${p + 1}} then write it again from bar 1 (note tools count bars from the pattern’s own start).`); // prettier-ignore
+      } else gaps.push(`Pattern ${p + 1} “${song.pats[p]?.name}” on ${name} has no notes, so it is silent. Next: ${fillHint(t, p + 1)}.`); // prettier-ignore
     const on = new Set();
     for (const c of playing(t)) for (let b = Math.floor(c.at / SB); b < Math.ceil((c.at + c.len) / SB); b++) on.add(b);
     if (playing(t).length && bars >= 4 && on.size < bars / 2) {
@@ -376,13 +380,46 @@ function newPattern(song, { name, bars = 1, drums = false, track }) {
   const color = track != null ? song.tracks[track].color : undefined;
   return addPat(song, { name, drums, len, color });
 }
-function pushNotes(p, notes) {
+// add notes to pattern pi; if the pattern grows, clips that played all of it grow too (up to the next clip on
+// their track), so the new notes are heard. Returns a sentence about that for the tool's answer ('' if nothing).
+function pushNotes(song, pi, notes) {
+  const p = song.pats[pi];
   if (p.notes.length + notes.length > LIMITS.notes) fail('That would be more notes than a pattern can hold.');
+  const was = p.len;
   for (const n of notes) {
     fit(p, n[0] + 1);
     p.notes.push(n);
   }
   p.notes.sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (p.len === was) return '';
+  let short = 0;
+  for (const t of song.tracks)
+    for (const c of t.clips) {
+      if (c.p !== pi) continue;
+      if (c.len !== was) {
+        if (c.len < p.len) short++;
+        continue;
+      }
+      const next = t.clips.filter((x) => x !== c && x.at > c.at).reduce((m, x) => Math.min(m, x.at), LIMITS.bars * SB);
+      c.len = Math.min(p.len, next - c.at);
+      if (c.len < p.len) short++;
+    }
+  fitSong(song);
+  return ` The pattern grew to ${barsText(p.len)}${short ? `; ${plural(short, 'clip')} of it still play${short === 1 ? 's' : ''} only part of it (place_pattern again with repeat_to_bar to hear all of it)` : ''}.`; // prettier-ignore
+}
+// Models often give a song bar where a pattern bar is meant ("bar 5" for a pattern placed at bar 5). If a start
+// lies past the end of the pattern but inside one of its clips, read it as a song position. Returns the start
+// inside the pattern and a note saying so.
+function patStart(song, pi, start) {
+  const p = song.pats[pi];
+  if (start < p.len) return [start, ''];
+  for (const t of song.tracks)
+    for (const c of t.clips)
+      if (c.p === pi && start >= c.at && start < c.at + c.len) {
+        const inside = (start - c.at) % p.len;
+        return [inside, ` (Bar ${start / SB + 1} is a bar of the song, where the pattern plays; inside the pattern that is ${where(inside)}. Bars in note tools count from the pattern’s own start.)`]; // prettier-ignore
+      }
+  return [start, ''];
 }
 
 export const TOOLS = [
@@ -662,22 +699,25 @@ export const TOOLS = [
       const drums = patIsDrums(s, pi);
       if (!Array.isArray(a.notes) || !a.notes.length) fail('Give at least one note.');
       const notes = a.notes.map((n) => [posOf(n), parseNote(n.note, drums), drums ? 1 : lenOf(n), vel(n.velocity)]);
-      pushNotes(s.pats[pi], notes);
+      const first = Math.min(...notes.map((n) => n[0]));
+      const [moved, said] = patStart(s, pi, first);
+      if (moved !== first) notes.forEach((n) => (n[0] += moved - first));
+      const grew = pushNotes(s, pi, notes);
       ctx.commit('Add notes');
       ctx.app?.select?.({ pat: pi });
-      return `Added ${plural(notes.length, 'note')} to pattern ${pi + 1} (${notes.slice(0, 12).map((n) => `${nn(n[1], drums)} at ${where(n[0])}`).join(', ')}${notes.length > 12 ? ', …' : ''}).`; // prettier-ignore
+      return `Added ${plural(notes.length, 'note')} to pattern ${pi + 1} (${notes.slice(0, 12).map((n) => `${nn(n[1], drums)} at ${where(n[0])}`).join(', ')}${notes.length > 12 ? ', …' : ''}).${said}${grew}`; // prettier-ignore
     },
   },
   {
     name: 'add_melody',
     title: 'Write a melody',
-    description: 'Write a line of notes one after another, the easy way: a string of note:beats, with r for a rest. Example: "A4:1 C5:0.5 D5:0.5 E5:2 r:1 G4:1". Starts at a bar and beat (default bar 1 beat 1). Two notes joined with + sound together (C4+E4+G4:2). Good for melodies and bass lines.', // prettier-ignore
+    description: 'Write a line of notes one after another, the easy way: a string of note:beats, with r for a rest. Example: "A4:1 C5:0.5 D5:0.5 E5:2 r:1 G4:1". Starts at a bar and beat of the pattern (default bar 1 beat 1). Two notes joined with + sound together (C4+E4+G4:2). Good for melodies and bass lines.', // prettier-ignore
     params: S({ pattern: P, melody: { type: 'string' }, bar: { type: 'number' }, beat: { type: 'number' }, velocity: { type: 'number' } }, ['pattern', 'melody']), // prettier-ignore
     run: (ctx, a) => {
       const s = ctx.song;
       const pi = patIx(s, a.pattern);
       const drums = patIsDrums(s, pi);
-      let at = posOf(a);
+      let [at, said] = patStart(s, pi, posOf(a));
       const out = [];
       for (const tok of String(a.melody)
         .trim()
@@ -689,10 +729,10 @@ export const TOOLS = [
         at += len;
       }
       if (!out.length) fail('That melody has no notes. Example: "A4:1 C5:0.5 E5:2 r:1".');
-      pushNotes(s.pats[pi], out);
+      const grew = pushNotes(s, pi, out);
       ctx.commit('Melody');
       ctx.app?.select?.({ pat: pi });
-      return `Wrote ${plural(out.length, 'note')} into pattern ${pi + 1}, ${range(out.map((n) => n[1]), drums)}, ending at ${where(at)}.`; // prettier-ignore
+      return `Wrote ${plural(out.length, 'note')} into pattern ${pi + 1}, ${range(out.map((n) => n[1]), drums)}, ending at ${where(at)}.${said}${grew}`; // prettier-ignore
     },
   },
   {
@@ -705,7 +745,7 @@ export const TOOLS = [
       beats_per_chord: { type: 'number' },
       octave: { type: 'integer', description: 'Octave of the chords’ roots (default 4)' },
       style: { type: 'string', enum: ['block', 'stabs', 'arpeggio', 'broken'] },
-      bar: { type: 'number', description: 'Start bar (default 1)' },
+      bar: { type: 'number', description: 'Start bar inside the pattern (default 1): the pattern’s own bars, not the song’s' },
       velocity: { type: 'number' },
     }, ['pattern', 'chords']), // prettier-ignore
     run: (ctx, a) => {
@@ -716,7 +756,7 @@ export const TOOLS = [
       const oct = Math.round(num(a.octave ?? 4, 1, 7, 'octave'));
       const style = a.style || 'block';
       const v = vel(a.velocity ?? 0.7);
-      let at = posOf({ bar: a.bar ?? 1 });
+      let [at, said] = patStart(s, pi, posOf({ bar: a.bar ?? 1 }));
       const out = [];
       const chords = (Array.isArray(a.chords) ? a.chords : String(a.chords).split(/[\s,]+/)).filter(Boolean);
       if (!chords.length) fail('Give some chords, like ["Am", "F", "C", "G"].');
@@ -733,26 +773,27 @@ export const TOOLS = [
         } else for (const m of ns) out.push([at, m, per, v]);
         at += per;
       }
-      pushNotes(
-        s.pats[pi],
+      const grew = pushNotes(
+        s,
+        pi,
         out.map((n) => [n[0], n[1], n[2], Math.round(n[3] * 100) / 100]),
       );
       ctx.commit('Chords');
       ctx.app?.select?.({ pat: pi });
-      return `Wrote ${plural(chords.length, 'chord')} (${chords.join(' ')}) into pattern ${pi + 1}, ${style}, ${durWord(per)} each.`; // prettier-ignore
+      return `Wrote ${plural(chords.length, 'chord')} (${chords.join(' ')}) into pattern ${pi + 1}, ${style}, ${durWord(per)} each.${said}${grew}`; // prettier-ignore
     },
   },
   {
     name: 'add_drum_pattern',
     title: 'Write a drum beat',
     description: 'Write drums as a grid, one line per drum: x = hit, o = soft hit, - or . = rest, one character per sixteenth (16 a bar; spaces and | are ignored). A grid shorter than the pattern repeats. Example: {"kick": "x---x---x---x---", "snare": "----x-------x---", "hat": "x-x-x-x-x-x-x-x-"}.', // prettier-ignore
-    params: S({ pattern: P, grid: { type: 'object', additionalProperties: { type: 'string' }, description: 'drum name → grid string' }, bar: { type: 'number', description: 'Start bar (default 1)' } }, ['pattern', 'grid']), // prettier-ignore
+    params: S({ pattern: P, grid: { type: 'object', additionalProperties: { type: 'string' }, description: 'drum name → grid string' }, bar: { type: 'number', description: 'Start bar inside the pattern (default 1): the pattern’s own bars, not the song’s' } }, ['pattern', 'grid']), // prettier-ignore
     run: (ctx, a) => {
       const s = ctx.song;
       const pi = patIx(s, a.pattern);
       const p = s.pats[pi];
       if (!a.grid || typeof a.grid !== 'object' || !Object.keys(a.grid).length) fail('Give a grid: {"kick": "x---x---x---x---"}.'); // prettier-ignore
-      const start = posOf({ bar: a.bar ?? 1 });
+      const [start, said] = patStart(s, pi, posOf({ bar: a.bar ?? 1 }));
       const out = [];
       let longest = 0;
       for (const [drum, g] of Object.entries(a.grid)) {
@@ -771,11 +812,11 @@ export const TOOLS = [
       const rows = new Set(out.map((n) => n[1]));
       const end = Math.max(p.len, start + longest);
       p.notes = p.notes.filter((n) => !(rows.has(n[1]) && n[0] >= start && n[0] < end));
-      pushNotes(p, out);
+      const grew = pushNotes(s, pi, out);
       p.drums = true;
       ctx.commit('Drums');
       ctx.app?.select?.({ pat: pi });
-      return `Wrote ${plural(out.length, 'drum hit')} into pattern ${pi + 1}: ${[...rows].map((r) => `${nn(r, true)} ${out.filter((n) => n[1] === r).length}`).join(', ')}.`; // prettier-ignore
+      return `Wrote ${plural(out.length, 'drum hit')} into pattern ${pi + 1}: ${[...rows].map((r) => `${nn(r, true)} ${out.filter((n) => n[1] === r).length}`).join(', ')}.${said}${grew}`; // prettier-ignore
     },
   },
   {
@@ -1000,13 +1041,19 @@ function place(s, ti, pi, atBar, toBar) {
     len = Math.max(p.len, end - at);
   }
   if (t.clips.length >= LIMITS.clips) fail('That track has as many clips as it can hold.');
-  // a clip there already is replaced
+  // a clip there already is replaced; one that starts earlier and runs into this one is cut short
   t.clips = t.clips.filter((c) => !(c.at >= at && c.at < at + len));
+  let cut = '';
+  for (const c of t.clips)
+    if (c.at < at && c.at + c.len > at) {
+      c.len = at - c.at;
+      cut = ` The clip at bar ${c.at / SB + 1} ran into it, so it now ends at bar ${Math.ceil(at / SB)}.`;
+    }
   t.clips.push({ at, p: pi, len });
   t.clips.sort((a, b) => a.at - b.at);
   if (!p.drums && t.inst.kit) p.drums = true;
   fitSong(s);
-  return `Placed pattern ${pi + 1} on track ${ti + 1} (${t.name}) at bar ${atBar}${len > p.len ? `, repeating to bar ${(at + len) / SB}` : ''}.`; // prettier-ignore
+  return `Placed pattern ${pi + 1} on track ${ti + 1} (${t.name}) at bar ${atBar}, playing ${len <= SB ? `bar ${at / SB + 1}` : `bars ${at / SB + 1}–${Math.ceil((at + len) / SB)}`}${len > p.len ? ' (repeating it)' : ''}.${cut}`; // prettier-ignore
 }
 
 // run a tool by name with checked arguments; always resolves to { ok, text }
@@ -1061,6 +1108,7 @@ export const SYSTEM_PROMPT = `You are the assistant inside Music Editor, a music
 
 How songs work: a song has tracks, one instrument each. Patterns hold notes; placing a pattern on a track at a bar makes a clip, and a clip longer than its pattern repeats it. 4/4 time, 16 steps a bar, bars and beats counted from 1. Notes are names with octaves (A4 is the A above middle C, C4 is middle C); drums are names (kick, snare, hat, open hat, clap…).
 A good way to build a song: new_song (or set_song) → add_track for each part (drums808, then bass, keys or pad, then a lead) → create_pattern with track and repeat_to_bar for each → add_drum_pattern / add_melody / add_chords to fill every pattern → more patterns for other sections, placed with place_pattern → check_song with full: true → fix what it lists → then answer.
+Bars in note tools (add_melody, add_drum_pattern, add_chords, add_notes) count from the start of the pattern, not the song: to make a variation for bars 5–8, create a new pattern placed at bar 5 and write it from bar 1. To make a second section, copy a pattern with transform_pattern copy: true, change the copy, and place it after the first.
 Keep bass in octaves 1–2, chords in 3–4, melodies in 4–5. Stay in the song's key unless asked.`;
 
 export { NOTE_NAMES };
