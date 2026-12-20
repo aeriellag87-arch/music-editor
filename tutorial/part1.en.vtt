@@ -1,0 +1,146 @@
+WEBVTT
+
+00:00:00.120 --> 00:00:04.702
+Welcome to Music Editor, a music sequencer
+that runs right in your web browser.
+
+00:00:04.702 --> 00:00:08.530
+In this video, we will make a complete
+song from an empty project:
+
+00:00:08.530 --> 00:00:10.850
+drums, a bass line, chords and a melody.
+
+00:00:10.850 --> 00:00:13.576
+Then we will arrange it, mix
+it, and export it.
+
+00:00:23.678 --> 00:00:27.295
+First, a quick look around. Along
+the top are the menus,
+
+00:00:27.295 --> 00:00:32.591
+the transport buttons for play, record, loop
+and metronome, and the song settings:
+
+00:00:32.591 --> 00:00:34.464
+tempo, swing, key and length.
+
+00:00:46.553 --> 00:00:48.882
+The big area in the middle
+is the arrangement.
+
+00:00:48.882 --> 00:00:51.667
+Each row is a track, and each
+coloured block is a clip.
+
+00:00:51.667 --> 00:00:55.516
+A clip plays a pattern of notes, and
+repeats it if you stretch the clip out.
+
+00:01:04.536 --> 00:01:09.089
+Underneath is the editor, with tabs for the
+pattern, the instrument, the mixer,
+
+00:01:09.089 --> 00:01:11.049
+and a library of ready-made loops.
+
+00:01:15.707 --> 00:01:19.550
+Let's start a new song. Open the File
+menu, and choose New song.
+
+00:01:24.874 --> 00:01:27.881
+Click the title to name it. I will
+call this one First Light.
+
+00:01:30.771 --> 00:01:34.245
+Set the tempo to one hundred beats per
+minute, and the key to A minor.
+
+00:01:34.245 --> 00:01:35.883
+The key doesn't change the sound.
+
+00:01:35.883 --> 00:01:40.349
+It highlights the notes that fit in the piano
+roll, which makes writing parts much easier.
+
+00:01:45.485 --> 00:01:48.308
+Every song needs a beat, so
+let's add a drum track.
+
+00:01:48.308 --> 00:01:52.073
+Click plus Track, and choose a drum kit
+from the bottom of the list.
+
+00:01:52.073 --> 00:01:53.844
+I'll use the eight oh eight kit.
+
+00:02:03.090 --> 00:02:05.296
+Now click in the first bar of the track.
+
+00:02:05.296 --> 00:02:09.213
+That makes a clip with a new pattern,
+and opens it in the editor below.
+
+00:02:09.213 --> 00:02:10.978
+For drums, the editor is a grid:
+
+00:02:10.978 --> 00:02:14.398
+one row for each drum, and one
+column for each sixteenth note.
+
+00:02:25.822 --> 00:02:30.129
+Click to place a kick drum on the first beat,
+and a couple more for some bounce.
+
+00:02:33.373 --> 00:02:35.672
+Then a snare on beats two and four.
+
+00:02:38.353 --> 00:02:42.080
+For the hi hats, drag along the row
+to paint a hit on every step.
+
+00:02:46.639 --> 00:02:50.004
+That sounds a bit busy, so in the
+velocity lane at the bottom,
+
+00:02:50.004 --> 00:02:52.773
+click the off-beat hats lower
+to make them quieter.
+
+00:02:52.773 --> 00:02:54.998
+Velocity is how hard each note is played.
+
+00:02:59.477 --> 00:03:00.244
+Let's hear it.
+
+00:03:00.244 --> 00:03:04.353
+Drag across the first bar in the ruler to
+loop it, and press space to play.
+
+00:03:15.557 --> 00:03:17.705
+That's our beat. Press space again to stop.
+
+00:03:18.255 --> 00:03:22.551
+Next, the bass. Add another track, and
+choose Deep bass from the bass section.
+
+00:03:26.990 --> 00:03:31.208
+Click in bar one to make a clip. Our
+chords will be A minor, F, C, and G,
+
+00:03:31.208 --> 00:03:34.502
+one bar each, so this pattern
+needs to be four bars long.
+
+00:03:34.502 --> 00:03:39.645
+Zoom out a little, then drag the yellow handle at
+the end of the pattern out to bar five.
+
+00:03:50.578 --> 00:03:54.183
+In the piano roll, time runs left to
+right, and pitch goes up and down,
+
+00:03:54.183 --> 00:03:57.788
+with a keyboard on the left. The lighter
+rows are the notes in A minor.
