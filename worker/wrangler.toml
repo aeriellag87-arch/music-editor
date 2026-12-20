@@ -1,0 +1,19 @@
+# Deploy your own copy (free plan is plenty): npx wrangler deploy   (from this folder)
+# Every setting below that could record a request is off, and the Worker has no bindings (no storage of any kind).
+# node audit.mjs checks this file; node verify.mjs checks the copy you deployed matches it.
+name = "music-editor-key-proxy"
+main = "proxy.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+logpush = false
+
+[observability]
+enabled = false
+
+[observability.logs]
+enabled = false
+invocation_logs = false
+
+[vars]
+# Leave "*" to let any site use it, or list the sites, e.g. "https://aeriellag87-arch.github.io,http://localhost:5173"
+ALLOWED_ORIGINS = "*"
