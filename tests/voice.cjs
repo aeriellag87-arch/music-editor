@@ -47,6 +47,7 @@ const server = http.createServer((req, res) => {
     if (req.url.startsWith('/v1/')) {
       if (req.headers['xi-api-key'] !== KEY) return json(401, { detail: { status: 'invalid_api_key', message: 'Invalid API key' } }); // prettier-ignore
       if (req.url === '/v1/voices') return json(200, { voices: [{ voice_id: 'VoiceAAAA1111', name: 'Aria', labels: { gender: 'female', accent: 'american', description: 'calm' }, preview_url: '' }, { voice_id: 'VoiceBBBB2222', name: 'Rowan', labels: { gender: 'male', accent: 'british', description: 'warm' } }] }); // prettier-ignore
+      if (req.url === '/v1/models') return json(200, [{ model_id: 'eleven_flash_v2_5', name: 'Eleven Flash v2.5', can_do_text_to_speech: true, languages: [{}, {}, {}], description: 'Our fastest model. Great for talking.' }, { model_id: 'eleven_v4', name: 'Eleven v4', can_do_text_to_speech: true, languages: [{}], description: 'Most expressive.' }, { model_id: 'eleven_sts_v2', name: 'Speech to speech', can_do_text_to_speech: false }]); // prettier-ignore
       if (req.url.startsWith('/v1/text-to-speech/')) return res.writeHead(200, { ...cors, 'content-type': 'audio/wav' }).end(wav); // prettier-ignore
       if (req.url === '/v1/speech-to-text') return json(200, { text: heardQueue.shift() || '' });
     }
@@ -113,9 +114,12 @@ const stt = () => seen.filter((r) => r.url === '/v1/speech-to-text');
   check('choosing ElevenLabs shows its settings', await p.isVisible('#asElBox'));
   await p.fill('#asElKey', KEY);
   await p.click('button:has-text("Load my voices")');
-  await p.waitForFunction(() => /voices\.|Couldn|didn/.test(document.querySelector('#asVoiceTest').textContent));
+  await p.waitForFunction(() => /Pick one|Couldn|didn/.test(document.querySelector('#asVoiceTest').textContent));
   const opts = await p.$$eval('#asElVoice option', (os) => os.map((o) => o.textContent));
   check(`“Load my voices” lists your ElevenLabs voices (${opts.join('; ')})`, opts.length === 2 && /Aria — female, american, calm/.test(opts[0])); // prettier-ignore
+  const vms = await p.$$eval('#asElModel option', (os) => os.map((o) => o.value + ' | ' + o.textContent));
+  check(`it also lists the voice models your account can use (${vms.map((v) => v.split(' | ')[0]).join(', ')})`, vms.length === 2 && /Eleven Flash v2\.5 \(eleven_flash_v2_5\): starts talking fastest · 3 languages · Our fastest model/.test(vms[0])); // prettier-ignore
+  check('speech-to-text models are offered too, with what each is for', (await p.$$eval('#asElStt option', (os) => os.map((o) => o.textContent))).join(' / ') === 'scribe_v2: accurate, the default / scribe_v3: most accurate / scribe_v2_turbo: fastest'); // prettier-ignore
   await p.selectOption('#asElVoice', 'VoiceBBBB2222');
   await p.click('button:has-text("Hear this voice")');
   await p.waitForFunction(() => /Playing|Couldn/.test(document.querySelector('#asVoiceTest').textContent));

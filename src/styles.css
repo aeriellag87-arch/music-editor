@@ -1472,3 +1472,30 @@ input.vert {
 .asProxy a {
   color: var(--accent);
 }
+.asModelRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 12px;
+}
+.asModelRow .asModel {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.asQuick {
+  flex: 0 1 45%;
+  min-width: 0;
+  max-width: 45%;
+}
+#asModelList {
+  width: 100%;
+  font-size: 12px;
+}
+#asModelList option {
+  padding: 3px 4px;
+  white-space: normal;
+}

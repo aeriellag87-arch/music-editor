@@ -56,7 +56,13 @@ export function dialog(title, body, buttons = [{ label: 'OK', value: true, main:
       if (e.key === 'Escape') {
         e.stopPropagation();
         done(null);
-      } else if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA' && e.target.tagName !== 'BUTTON') {
+      } else if (
+        e.key === 'Enter' &&
+        e.target.tagName !== 'TEXTAREA' &&
+        e.target.tagName !== 'BUTTON' &&
+        !e.target.dataset.ownEnter
+      ) {
+        // prettier-ignore
         const m = buttons.find((b) => b.main);
         if (m) {
           e.preventDefault();

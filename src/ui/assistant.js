@@ -8,8 +8,8 @@ import { cleanSong } from '../engine/song.js';
 import { SB } from '../engine/song.js';
 import { playerIfAny } from '../audio.js';
 import { TOOLS, runTool, describeSong } from '../assistant/ops.js';
-import { PROVIDERS, loadSettings, saveSettings, listModels, runTurn, urlOf, modelOf, keyOf, viaProxy, proxyOf, defaultProxy, checkProxy, PROXY_SOURCE } from '../assistant/llm.js'; // prettier-ignore
-import { EL, voiceOf, elKey, listVoices, synth, transcribe, record } from '../assistant/voice.js';
+import { PROVIDERS, loadSettings, saveSettings, listModels, knownModels, runTurn, urlOf, modelOf, keyOf, viaProxy, proxyOf, defaultProxy, checkProxy, PROXY_SOURCE } from '../assistant/llm.js'; // prettier-ignore
+import { EL, STT_ABOUT, voiceOf, elKey, listVoices, listVoiceModels, synth, transcribe, record } from '../assistant/voice.js'; // prettier-ignore
 import { h, $, dialog, toast } from './dom.js';
 
 let S = loadSettings();
@@ -114,7 +114,7 @@ export function initAssistant(h_) {
       h('button', { class: 'btn sm', type: 'button', onclick: settings, 'aria-label': 'Assistant settings', title: 'Model, API key, MCP bridge' }, '⚙ Settings'), // prettier-ignore
       h('button', { class: 'btn sm icon', type: 'button', onclick: closePanel, 'aria-label': 'Close the assistant', title: 'Close (Esc)' }, '✕'), // prettier-ignore
     ),
-    h('p', { class: 'asModel', id: 'asModel' }),
+    h('div', { class: 'asModelRow' }, h('p', { class: 'asModel', id: 'asModel' }), quickModel()),
     log,
     h('div', { class: 'asSuggest', role: 'group', 'aria-label': 'Suggestions' }, ...SUGGEST.map((t) => h('button', { class: 'chip', type: 'button', onclick: () => send(t) }, t))), // prettier-ignore
     statusEl,
@@ -150,7 +150,33 @@ function closePanel() {
   document.body.classList.remove('asOpen');
   document.getElementById('mAsk')?.focus();
 }
+// switch models from the panel, among the ones the provider listed (Settings loads the list)
+let quick;
+function quickModel() {
+  quick = h('select', { id: 'asQuick', class: 'asQuick', 'aria-label': 'Model', title: 'Switch model' });
+  quick.addEventListener('change', () => {
+    if (quick.value === '__more') return (fillQuick(), settings());
+    S.models[S.provider] = quick.value;
+    saveSettings(S);
+    showModel();
+    toast('Model: ' + quick.selectedOptions[0].textContent);
+  });
+  return quick;
+}
+function fillQuick() {
+  if (!quick) return;
+  const cur = modelOf(S);
+  const list = knownModels(S.provider).filter((m) => m.tools);
+  if (!list.some((m) => m.id === cur)) list.unshift({ id: cur, name: cur });
+  quick.innerHTML = '';
+  quick.append(
+    ...list.slice(0, 300).map((m) => h('option', { value: m.id, title: m.about || '' }, m.name + (m.free && S.provider === 'openrouter' ? ' (free)' : ''))), // prettier-ignore
+    h('option', { value: '__more' }, list.length > 1 ? 'More models and details…' : 'Choose from all models…'),
+  );
+  quick.value = cur;
+}
 function showModel() {
+  fillQuick();
   const p = PROVIDERS[S.provider];
   const el = $('#asModel');
   if (!el) return;
@@ -248,20 +274,20 @@ async function send(text, { spoken = false } = {}) {
   }
 }
 // errors in words a person can act on
-function explain(e) {
+function explain(e, st = S) {
   const m = String(e && (e.message || e));
-  const p = PROVIDERS[S.provider];
+  const p = PROVIDERS[st.provider];
   if (/401|unauthori|invalid.*key|api key/i.test(m)) return `${p.name.split(' (')[0]} didn’t accept the API key. Check it in Settings.`; // prettier-ignore
   if (/402|credit|insufficient/i.test(m))
     return 'The account has run out of credit for this model. Pick a free model or add credit.';
   if (/429|rate/i.test(m)) return 'Too many requests just now. Wait a moment and try again, or pick another model.';
   if (/404|not found/i.test(m) && /model/i.test(m))
-    return `The model “${modelOf(S)}” wasn’t found. Pick another in Settings.`;
-  if (/does not support tools|tool use|tools are not supported/i.test(m)) return `The model “${modelOf(S)}” can’t use tools, so it can’t edit music. Pick one that can (Settings lists them first).`; // prettier-ignore
+    return `The model “${modelOf(st)}” wasn’t found. Pick another in Settings.`;
+  if (/does not support tools|tool use|tools are not supported/i.test(m)) return `The model “${modelOf(st)}” can’t use tools, so it can’t edit music. Pick one that can (Settings lists them first).`; // prettier-ignore
   if (/Failed to fetch|NetworkError|Load failed|ECONNREFUSED|CORS/i.test(m))
-    return S.provider === 'ollama'
-      ? `I couldn’t reach Ollama at ${urlOf(S)}. Is it running, and does it allow this site? Start it with OLLAMA_ORIGINS set to ${location.origin} (or *).` // prettier-ignore
-      : `I couldn’t reach ${p.name.split(' (')[0]} at ${urlOf(S)}. Check your connection${S.provider === 'ollama-cloud' ? ', or use a local Ollama signed in to Ollama Cloud (see Settings)' : ''}.`; // prettier-ignore
+    return st.provider === 'ollama'
+      ? `I couldn’t reach Ollama at ${urlOf(st)}. Is it running, and does it allow this site? Start it with OLLAMA_ORIGINS set to ${location.origin} (or *).` // prettier-ignore
+      : `I couldn’t reach ${p.name.split(' (')[0]} at ${urlOf(st)}. Check your connection${st.provider === 'ollama-cloud' ? ', or use a local Ollama signed in to Ollama Cloud (see Settings)' : ''}.`; // prettier-ignore
   return 'Something went wrong: ' + m.slice(0, 300);
 }
 
@@ -400,8 +426,16 @@ async function settings() {
   const url = h('input', { id: 'asUrl', type: 'url', 'aria-label': 'Address', spellcheck: 'false' });
   const key = h('input', { id: 'asKey', type: 'password', 'aria-label': 'API key', autocomplete: 'off', spellcheck: 'false' }); // prettier-ignore
   const remember = h('input', { id: 'asRemember', type: 'checkbox' });
-  const model = h('input', { id: 'asModelIn', 'aria-label': 'Model', list: 'asModels', spellcheck: 'false' });
-  const list = h('datalist', { id: 'asModels' });
+  // the model picker: a search box (or any model name) over the provider's list
+  const model = h('input', { id: 'asModelIn', 'aria-label': 'Model: type to search, or type a model name', spellcheck: 'false', autocomplete: 'off' }); // prettier-ignore
+  const mList = h('select', { id: 'asModelList', size: 8, 'aria-label': 'Models', 'data-own-enter': '1' }); // Enter chooses, then back to the search box
+  const toolsOnly = h('input', { id: 'asToolsOnly', type: 'checkbox', checked: true });
+  const freeOnly = h('input', { id: 'asFreeOnly', type: 'checkbox' });
+  const mCount = h('span', { class: 'asHelp', id: 'asModelCount' });
+  const mInfo = h('p', { class: 'asHelp', id: 'asModelInfo', 'aria-live': 'polite' });
+  const freeRow = h('label', { class: 'chk' }, freeOnly, ' Only free models');
+  let models = [];
+  let query = ''; // what was typed in the model box to search (not the saved model's name)
   const help = h('p', { class: 'asHelp' });
   const test = h('p', { class: 'asTest', role: 'status' });
   const temp = h('input', { id: 'asTemp', type: 'range', min: 0, max: 1, step: 0.05, 'aria-label': 'Creativity' });
@@ -424,8 +458,15 @@ async function settings() {
   const elKeyIn = h('input', { id: 'asElKey', type: 'password', 'aria-label': 'ElevenLabs API key', autocomplete: 'off', spellcheck: 'false' }); // prettier-ignore
   const elVia = h('input', { id: 'asElProxy', type: 'checkbox' });
   const elVoice = h('select', { id: 'asElVoice', 'aria-label': 'ElevenLabs voice' });
-  const elModel = h('input', { id: 'asElModel', list: 'asElModels', 'aria-label': 'ElevenLabs voice model', spellcheck: 'false' }); // prettier-ignore
-  const elStt = h('input', { id: 'asElStt', list: 'asElStts', 'aria-label': 'ElevenLabs speech to text model', spellcheck: 'false' }); // prettier-ignore
+  const elModel = h('select', { id: 'asElModel', 'aria-label': 'ElevenLabs voice model' });
+  const elStt = h('select', { id: 'asElStt', 'aria-label': 'ElevenLabs speech to text model' }, ...EL.stts.map((m) => h('option', { value: m }, `${m}${STT_ABOUT[m] ? ': ' + STT_ABOUT[m] : ''}`))); // prettier-ignore
+  const showVoiceModels = (list, sel) => {
+    if (!list.some((m) => m.id === sel)) list = [{ id: sel, name: sel, about: '' }, ...list];
+    elModel.innerHTML = '';
+    elModel.append(...list.map((m) => h('option', { value: m.id, title: m.about }, `${m.name}${m.name !== m.id ? ` (${m.id})` : ''}${m.about ? ': ' + m.about : ''}`))); // prettier-ignore
+    elModel.value = sel;
+  };
+  showVoiceModels(EL.models.map((id) => ({ id, name: id, about: id === EL.model ? 'starts talking fastest' : '' })), voiceOf(s).model); // prettier-ignore
   const handsFree = h('input', { id: 'asHandsFree', type: 'checkbox' });
   const vTest = h('p', { class: 'asTest', id: 'asVoiceTest', role: 'status' });
   let voices = [];
@@ -446,7 +487,7 @@ async function settings() {
     return {
       ...s,
       keys: { ...(s.keys || {}), elevenlabs: elKeyIn.value.trim() },
-      voice: { ...v0, engine: vEngine.value, listen: vListen.value, voiceId: elVoice.value, voiceName: name, model: elModel.value.trim() || EL.model, stt: elStt.value.trim() || EL.stt, via: elVia.checked ? 'proxy' : 'direct', handsFree: handsFree.checked }, // prettier-ignore
+      voice: { ...v0, engine: vEngine.value, listen: vListen.value, voiceId: elVoice.value, voiceName: name, model: elModel.value || EL.model, stt: elStt.value || EL.stt, via: elVia.checked ? 'proxy' : 'direct', handsFree: handsFree.checked }, // prettier-ignore
     };
   };
   const loadVoices = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
@@ -455,7 +496,12 @@ async function settings() {
       const keepSel = elVoice.value;
       voices = await listVoices(voiceNow());
       showVoices(voices.some((x) => x.id === keepSel) ? keepSel : voices[0]?.id);
-      vTest.textContent = `${voices.length} voices. Pick one, then “Hear this voice”.`;
+      let vm = '';
+      try {
+        const ms = await listVoiceModels(voiceNow());
+        if (ms.length) showVoiceModels(ms, elModel.value), (vm = ` and ${ms.length} voice models`);
+      } catch {}
+      vTest.textContent = `${voices.length} voices${vm}. Pick one, then “Hear this voice”.`;
     } catch (e) {
       vTest.textContent = /401/.test(e.message) ? 'ElevenLabs didn’t accept that key.' : 'Couldn’t load the voices: ' + e.message; // prettier-ignore
     }
@@ -483,8 +529,8 @@ async function settings() {
     h('label', { class: 'fld' }, 'Voice', elVoice),
     h('div', { class: 'row' }, loadVoices, preview),
     vTest,
-    h('label', { class: 'fld' }, 'Voice model (eleven_flash_v2_5 starts talking fastest)', elModel, h('datalist', { id: 'asElModels' }, ...EL.models.map((m) => h('option', { value: m })))), // prettier-ignore
-    h('label', { class: 'fld' }, 'Speech to text model', elStt, h('datalist', { id: 'asElStts' }, ...EL.stts.map((m) => h('option', { value: m })))), // prettier-ignore
+    h('label', { class: 'fld' }, 'Voice model', elModel),
+    h('label', { class: 'fld' }, 'Speech to text model', elStt),
   );
   const showEl = () => (elBox.hidden = vEngine.value !== 'elevenlabs' && vListen.value !== 'elevenlabs');
   vEngine.addEventListener('change', showEl);
@@ -493,8 +539,7 @@ async function settings() {
   vListen.value = v0.listen;
   elKeyIn.value = (s.keys || {}).elevenlabs || '';
   elVia.checked = v0.via === 'proxy';
-  elModel.value = v0.model;
-  elStt.value = v0.stt;
+  elStt.value = EL.stts.includes(v0.stt) ? v0.stt : EL.stt;
   handsFree.checked = !!v0.handsFree;
   showVoices(v0.voiceId);
   showEl();
@@ -528,13 +573,47 @@ async function settings() {
     key.value = (s.keys || {})[s.provider] || '';
     keyRow.firstChild.textContent = p.needsKey ? 'API key' : 'API key (only if your Ollama needs one)';
     model.value = s.models[s.provider] || p.model;
+    query = '';
+    models = knownModels(s.provider);
+    freeRow.hidden = s.provider !== 'openrouter';
+    if (freeRow.hidden) freeOnly.checked = false;
+    renderModels();
     help.textContent = p.help;
     proxyBox.hidden = s.provider === 'ollama';
     via.checked = viaProxy(s);
     url.disabled = via.checked && !proxyBox.hidden;
-    list.innerHTML = '';
     test.textContent = '';
   };
+  function renderModels() {
+    const typed = query.trim().toLowerCase();
+    const exact = models.some((m) => m.id.toLowerCase() === typed);
+    const words = exact ? [] : typed.split(/\s+/).filter(Boolean);
+    const ok = models.filter((m) => (!toolsOnly.checked || m.tools) && (!freeOnly.checked || m.free));
+    const shown = ok.filter((m) => words.every((w) => (m.id + ' ' + m.name).toLowerCase().includes(w))).slice(0, 400);
+    mList.innerHTML = '';
+    mList.append(...shown.map((m) => h('option', { value: m.id, title: m.about }, `${m.name}${m.name !== m.id ? ` (${m.id})` : ''}: ${m.about}`))); // prettier-ignore
+    mList.value = model.value.trim();
+    mList.hidden = !models.length;
+    mCount.textContent = models.length
+      ? `${shown.length} of ${models.length} models${toolsOnly.checked ? ' that can edit music' : ''}${freeOnly.checked ? ', free' : ''}${words.length ? ` matching “${model.value.trim()}”` : ''}` // prettier-ignore
+      : 'Press “Test & list models” to see what you can use.';
+    const cur = models.find((m) => m.id === model.value.trim());
+    mInfo.textContent = cur ? `${cur.name}: ${cur.about}.` : model.value.trim() ? 'Not in the list: it will be tried as typed.' : ''; // prettier-ignore
+  }
+  model.addEventListener('input', () => ((query = model.value), renderModels()));
+  model.addEventListener('keydown', (e) => {
+    if (e.key === 'ArrowDown' && mList.options.length) (e.preventDefault(), mList.focus(), mList.selectedIndex < 0 && (mList.selectedIndex = 0), pick()); // prettier-ignore
+  });
+  const pick = () => {
+    if (!mList.value) return;
+    model.value = mList.value;
+    const cur = models.find((m) => m.id === mList.value);
+    mInfo.textContent = cur ? `${cur.name}: ${cur.about}.` : '';
+  };
+  mList.addEventListener('change', pick);
+  mList.addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), pick(), model.focus()));
+  toolsOnly.addEventListener('change', renderModels);
+  freeOnly.addEventListener('change', renderModels);
   const keep = () => {
     s.urls[s.provider] =
       url.value.trim() && url.value.trim() !== PROVIDERS[s.provider].url ? url.value.trim() : undefined;
@@ -554,19 +633,33 @@ async function settings() {
   bUrl.value = s.bridge?.url || 'ws://127.0.0.1:7531';
   bCode.value = s.bridge?.code || '';
   bAuto.checked = !!s.bridge?.auto;
-  const load = h('button', { class: 'btn sm', type: 'button', onclick: async () => {
+  let loading = 0;
+  async function loadModels() {
     keep();
+    const n = ++loading;
     test.textContent = 'Connecting…';
     try {
       const ms = await listModels(s);
-      list.innerHTML = '';
-      list.append(...ms.slice(0, 400).map((m) => h('option', { value: m.id }, `${m.name}${m.tools ? '' : ' (no tools)'}${m.free ? ' · free' : ''}`)));
+      if (n !== loading) return;
+      models = ms;
+      renderModels();
       const tools = ms.filter((m) => m.tools).length;
-      test.textContent = `Connected: ${ms.length} models${ms.length !== tools ? `, ${tools} can use tools` : ''}. Type in the model box to pick one.`;
+      test.textContent = `Connected: ${ms.length} models${ms.length !== tools ? `, ${tools} can use tools` : ''}. Pick one from the list, or type to search.`; // prettier-ignore
     } catch (e) {
-      test.textContent = explain(e);
+      if (n === loading) test.textContent = explain(e, s);
     }
-  } }, 'Test & list models'); // prettier-ignore
+  }
+  const load = h('button', { class: 'btn sm', type: 'button', onclick: loadModels }, 'Test & list models');
+  // the list loads by itself when the dialog opens and when the provider, key or address changes
+  const ready = () => !PROVIDERS[s.provider].needsKey || key.value.trim();
+  let later;
+  const soon = () => (clearTimeout(later), (later = setTimeout(() => ready() && loadModels(), 700)));
+  key.addEventListener('input', soon);
+  url.addEventListener('input', soon);
+  via.addEventListener('change', soon);
+  pUrl.addEventListener('change', soon);
+  prov.addEventListener('change', () => ready() && loadModels());
+  if (ready()) setTimeout(loadModels, 0);
   const connect = h('button', { class: 'btn sm', type: 'button', onclick: () => {
     bridge.connect(bUrl.value.trim(), bCode.value.trim(), false, (st) => (bState.textContent = st));
   } }, 'Connect'); // prettier-ignore
@@ -582,8 +675,11 @@ async function settings() {
       h('button', { class: 'btn sm', type: 'button', onclick: () => { key.value = ''; s.keys = { ...(s.keys || {}), [s.provider]: '' }; test.textContent = 'Key removed; press Save.'; } }, 'Forget this key'),
     ), // prettier-ignore
     proxyBox,
-    h('label', { class: 'fld' }, 'Model', model, list),
-    h('div', { class: 'row' }, load),
+    h('label', { class: 'fld' }, 'Model (type to search)', model),
+    h('div', { class: 'row' }, h('label', { class: 'chk' }, toolsOnly, ' Only models that can edit music (use tools)'), freeRow), // prettier-ignore
+    mList,
+    h('div', { class: 'row' }, load, mCount),
+    mInfo,
     test,
     h('label', { class: 'fld' }, 'Creativity', temp),
     h('h3', {}, 'Voice'),

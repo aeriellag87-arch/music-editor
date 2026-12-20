@@ -90,28 +90,98 @@ export const urlOf = (s) =>
 export const modelOf = (s) => s.models[s.provider] || PROVIDERS[s.provider].model;
 export const keyOf = (s) => (s.keys && s.keys[s.provider]) || '';
 
-// the models the provider offers (for the model picker); [{ id, name, tools }]
+// The models the provider offers, for the model picker:
+// [{ id, name, tools, free, ctx, price, vision, thinking, about }]. Only models that can use tools can edit music.
+// The list is remembered (per provider) so the assistant panel can offer it without asking again.
+const MODELS = 'musicEditor.assistant.models.v1';
+const perM = (x) => (x == null || x === '' ? null : Number(x) * 1e6);
+const money = (n) => (n == null ? '' : n === 0 ? '0' : n < 0.1 ? n.toFixed(3) : n < 100 ? n.toFixed(2) : n.toFixed(0));
+const kTokens = (n) => (!n ? '' : n >= 1e6 ? `${+(n / 1e6).toFixed(1)}M` : `${Math.round(n / 1000)}k`);
 export async function listModels(s) {
   const url = urlOf(s);
   const key = keyOf(s);
   const auth = key ? { Authorization: 'Bearer ' + key } : {};
+  let out;
   if (s.provider === 'openrouter') {
     const r = await fetch(url + '/models', { headers: auth });
     if (!r.ok) throw new Error(`OpenRouter said ${r.status}`);
     const j = await r.json();
-    return (j.data || [])
-      .map((m) => ({
-        id: m.id,
-        name: m.name || m.id,
-        tools: (m.supported_parameters || []).includes('tools'),
-        free: /:free$/.test(m.id),
-      })) // prettier-ignore
-      .sort((a, b) => b.tools - a.tools || a.id.localeCompare(b.id));
+    out = (j.data || [])
+      .filter((m) => !/:batch$/.test(m.id))
+      .map((m) => {
+        const pin = perM(m.pricing?.prompt);
+        const pout = perM(m.pricing?.completion);
+        const params = m.supported_parameters || [];
+        const mods = m.architecture?.input_modalities || [];
+        return {
+          id: m.id,
+          name: (m.name || m.id).replace(/\s*\(free\)$/i, ''),
+          tools: params.includes('tools'),
+          free: /:free$/.test(m.id) || (pin === 0 && pout === 0),
+          ctx: m.context_length || 0,
+          price: pin == null ? null : [pin, pout],
+          vision: mods.includes('image'),
+          thinking: params.includes('reasoning') || params.includes('include_reasoning'),
+        };
+      });
+  } else {
+    const r = await fetch(url + '/api/tags', { headers: auth });
+    if (!r.ok) throw new Error(`Ollama said ${r.status}`);
+    const j = await r.json();
+    out = (j.models || []).map((m) => ({ id: m.model || m.name, name: m.name, caps: m.capabilities, size: m.size, details: m.details })); // prettier-ignore
+    // an older or local Ollama doesn't say what each model can do in the list; ask each one (/api/show)
+    await Promise.all(
+      out.map(async (m) => {
+        if (m.caps) return;
+        try {
+          const r2 = await fetch(url + '/api/show', { method: 'POST', headers: { ...auth, 'content-type': 'application/json' }, body: JSON.stringify({ model: m.id }) }); // prettier-ignore
+          if (r2.ok) {
+            const d = await r2.json();
+            m.caps = d.capabilities || (/\.Tools/.test(d.template || '') ? ['tools'] : []);
+            m.ctx = Object.entries(d.model_info || {}).find(([k]) => /context_length$/.test(k))?.[1];
+          }
+        } catch {}
+      }),
+    );
+    out = out.map((m) => ({
+      id: m.id,
+      name: m.name,
+      tools: m.caps ? m.caps.includes('tools') : true, // unknown: let it be tried
+      free: s.provider === 'ollama',
+      ctx: m.ctx || 0,
+      price: null,
+      vision: !!m.caps?.includes('vision'),
+      thinking: !!m.caps?.includes('thinking'),
+      size:
+        m.details?.parameter_size || (m.size > 1e9 && s.provider === 'ollama' ? `${(m.size / 1e9).toFixed(1)} GB` : ''),
+    }));
   }
-  const r = await fetch(url + '/api/tags', { headers: auth });
-  if (!r.ok) throw new Error(`Ollama said ${r.status}`);
-  const j = await r.json();
-  return (j.models || []).map((m) => ({ id: m.model || m.name, name: m.name, tools: true }));
+  for (const m of out)
+    m.about = [
+      m.tools ? 'can edit music' : 'can’t use tools',
+      m.free ? 'free' : m.price ? `$${money(m.price[0])} in / $${money(m.price[1])} out per million tokens` : '',
+      m.ctx ? `${kTokens(m.ctx)} context` : '',
+      m.size || '',
+      m.vision ? 'sees images' : '',
+      m.thinking ? 'thinks first' : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+  out.sort((a, b) => b.tools - a.tools || a.name.localeCompare(b.name));
+  try {
+    const all = JSON.parse(localStorage.getItem(MODELS) || '{}');
+    all[s.provider] = { at: Date.now(), url, list: out.map(({ id, name, tools, free, about }) => ({ id, name, tools, free, about })) }; // prettier-ignore
+    localStorage.setItem(MODELS, JSON.stringify(all));
+  } catch {}
+  return out;
+}
+// the list last loaded for a provider (or [])
+export function knownModels(provider) {
+  try {
+    return JSON.parse(localStorage.getItem(MODELS) || '{}')[provider]?.list || [];
+  } catch {
+    return [];
+  }
 }
 
 // a LangChain chat model for the settings

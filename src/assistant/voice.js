@@ -57,6 +57,29 @@ export async function listVoices(s) {
   });
 }
 
+// the voice models your account can use: [{ id, name, about }] (text to speech only)
+export async function listVoiceModels(s) {
+  const j = await (await call(s, '/v1/models')).json();
+  return (Array.isArray(j) ? j : j.models || [])
+    .filter((m) => m.can_do_text_to_speech !== false)
+    .map((m) => ({
+      id: m.model_id,
+      name: m.name || m.model_id,
+      about: [
+        m.model_id === EL.model ? 'starts talking fastest' : '',
+        (m.languages || []).length > 1 ? `${m.languages.length} languages` : '',
+        m.description ? String(m.description).split('. ')[0].slice(0, 90) : '',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+    }));
+}
+export const STT_ABOUT = {
+  scribe_v2: 'accurate, the default',
+  scribe_v3: 'most accurate',
+  scribe_v2_turbo: 'fastest',
+};
+
 // speech for some text → an audio Blob (mp3)
 export async function synth(s, text, signal) {
   const v = voiceOf(s);
