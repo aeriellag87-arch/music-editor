@@ -208,6 +208,7 @@ export async function chatModel(s) {
     model,
     baseUrl: urlOf(s),
     temperature: s.temperature,
+    numCtx: 32768, // Ollama's default (a few thousand tokens) cuts off the instructions and tools: room for both
     headers: key ? { Authorization: 'Bearer ' + key } : undefined,
   });
 }
@@ -220,45 +221,49 @@ export async function runTurn(
   history,
   userText,
   ctx,
-  { onEvent = () => {}, signal, maxSteps = 40, maxNudges = 3, forApp = true } = {},
+  { onEvent = () => {}, signal, maxSteps = 60, maxNudges = 8, forApp = true } = {},
 ) {
   const { SystemMessage, HumanMessage, AIMessage, ToolMessage } = await import('@langchain/core/messages');
   const model = (await chatModel(s)).bindTools(toolDefs(forApp));
   const msgs = [new SystemMessage(SYSTEM_PROMPT + `\n\nThe song open now:\n${describeBrief(ctx)}`), ...history.map(toLc), new HumanMessage(userText)]; // prettier-ignore
   const added = [{ role: 'user', content: userText }];
-  // Models often stop early ("Done." after adding two empty tracks). When they stop, the song is checked: if a
-  // track is silent, a pattern is empty or a part covers too little of it, the model is told exactly what is
-  // missing and carries on (a few times at most).
-  const building = /\b(make|create|write|compose|build|new|generate|produce|arrange|add|extend|finish|fill|song|beat|tune|melody|track|detail)/i.test(userText); // prettier-ignore
-  // "a full song": asked for detail, or for a song without saying which parts (then four parts and variation)
-  const named = /\b(beat|drum|bass|chord|melod|piano|pad|lead|string|arp|guitar|synth|keys|organ|flute|bell|brass)/i.test(userText); // prettier-ignore
-  const full = /\b(make|create|write|compose|build|new|generate|produce)\b/i.test(userText) && (/\b(detail|full|complete|whole|proper|rich|lots|layer)/i.test(userText) || (/\b(song|tune|piece|track)\b/i.test(userText) && !named)); // prettier-ignore
+  // Models often stop early ("Done." after adding two empty tracks), or say they did more than they did. When the
+  // model stops, the song is checked (songGaps): if a track is silent, a pattern is empty, a part covers too little
+  // of the song, or there are fewer melodies or parts than were asked for, the model is told exactly what is
+  // missing and which tools to call, and carries on. It keeps being sent back while that leads to progress.
+  const want = askedFor(userText, history);
   let changes = 0;
   let nudges = 0;
+  let idle = 0; // reminders in a row that led to no change
+  let lastChanges = 0;
   for (let step = 0; step < maxSteps; step++) {
     if (signal?.aborted) throw new DOMException('Stopped', 'AbortError');
     onEvent({ type: 'thinking', step });
-    const ai = await model.invoke(msgs, { signal });
+    const ai = await invokeWithRetry(model, msgs, signal, onEvent);
     msgs.push(ai);
     const calls = ai.tool_calls || [];
     const text = textOf(ai.content);
     added.push({ role: 'assistant', content: text, tool_calls: calls.map((c) => ({ id: c.id, name: c.name, args: c.args })) }); // prettier-ignore
     if (!calls.length) {
-      const gaps = building && (changes || full) ? songGaps(ctx.song, { full }) : [];
+      const gaps = want.building && (changes || want.followUp || want.full) ? songGaps(ctx.song, want) : []; // not for a tweak ("a bit slower")
       const terse = changes > 0 && text.replace(/[^a-z]/gi, '').length < 30;
-      if ((gaps.length || terse) && nudges < maxNudges) {
+      if (nudges) idle = changes > lastChanges ? 0 : idle + 1;
+      lastChanges = changes;
+      if ((gaps.length || terse) && nudges < maxNudges && idle < 2) {
         nudges++;
         const note = gaps.length
-          ? `[Editor check, not from the person] The song isn’t finished yet:\n- ${gaps.join('\n- ')}\nKeep going with tools until these are done (call several at once), then describe what you made.` // prettier-ignore
+          ? `[Editor check, not from the person] The song isn’t finished yet. Still to do:\n- ${gaps.join('\n- ')}\nDo these now with tool calls (several at once is fine); don’t answer until they are done. Then describe what you made.` // prettier-ignore
           : '[Editor check, not from the person] Now tell the person, in two to four short sentences, what you made: the instruments, how the song unfolds and how it sounds. Offer to play it.'; // prettier-ignore
-        onEvent({ type: 'nudge', gaps, text: gaps.length ? `Not finished yet, carrying on: ${gaps[0]}` : 'Describing what it made…' }); // prettier-ignore
+        onEvent({ type: 'nudge', gaps, text: gaps.length ? `Not finished yet, carrying on: ${gaps[0].split(' Next:')[0]}` : 'Describing what it made…' }); // prettier-ignore
         msgs.push(new HumanMessage(note));
         added.push({ role: 'user', content: note });
         continue;
       }
       // still nothing said about the work: say what the song has now
-      const reply = terse || !text ? (changes ? 'Here is the song now. ' + describeSong(ctx.song) : text || 'Done.') : text; // prettier-ignore
-      return { reply, history: [...history, ...added] };
+      let reply = terse || !text ? (changes ? 'Here is the song now. ' + describeSong(ctx.song) : text || 'Done.') : text; // prettier-ignore
+      // and never let a claim stand that the song doesn't back up
+      if (gaps.length) reply += `\n\nNot finished yet: ${gaps.map((g) => g.split(' Next:')[0]).join(' ')} Say “carry on” and I’ll keep going.`; // prettier-ignore
+      return { reply, history: [...history, ...added], unfinished: gaps };
     }
     for (const c of calls) {
       const r = await runTool(ctx, c.name, c.args);
@@ -269,12 +274,57 @@ export async function runTurn(
       added.push({ role: 'tool', content: (r.ok ? '' : 'Error: ') + r.text, tool_call_id: id, name: c.name });
     }
   }
-  return { reply: `I made ${changes} changes and stopped to check in. ${describeSong(ctx.song)}\nSay “carry on” if you’d like more.`, history: [...history, ...added] }; // prettier-ignore
+  const left = want.building ? songGaps(ctx.song, want) : [];
+  return { reply: `I made ${changes} changes and stopped to check in. ${describeSong(ctx.song)}${left.length ? `\n\nNot finished yet: ${left.map((g) => g.split(' Next:')[0]).join(' ')}` : ''}\nSay “carry on” if you’d like more.`, history: [...history, ...added], unfinished: left }; // prettier-ignore
 
   function toLc(m) {
     if (m.role === 'user') return new HumanMessage(m.content);
     if (m.role === 'tool') return new ToolMessage({ content: m.content, tool_call_id: m.tool_call_id, name: m.name });
     return new AIMessage({ content: m.content || '', tool_calls: (m.tool_calls || []).map((c) => ({ ...c, type: 'tool_call' })) }); // prettier-ignore
+  }
+}
+// What the person asked for, for the checks: from this message, and for a follow-up ("try again", "carry on",
+// "make sure lead 2 has a melody") from the requests before it in the conversation.
+const NUM = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 };
+export function askedFor(userText, history = []) {
+  const asks = [userText, ...history.filter((m) => m.role === 'user' && !String(m.content).startsWith('[Editor check')).map((m) => String(m.content)).reverse().slice(0, 3)]; // prettier-ignore
+  const count = (re) => {
+    for (const t of asks) {
+      const m = t.match(new RegExp(`\\b(\\d+|${Object.keys(NUM).join('|')})\\s+(?:[a-z-]+\\s+)?${re}`, 'i'));
+      if (m) return NUM[m[1].toLowerCase()] || Number(m[1]) || 0;
+    }
+    return 0;
+  };
+  // building: asked to create something ("make a song", "add a melody"), or a follow-up ("try again", "make sure
+  // lead 2 has a melody", "carry on"); not a tweak ("make it slower")
+  const create = /\b(make|create|write|compose|build|generate|produce|add|arrange|extend)\b/i.test(userText) && /\b(song|beat|tune|melod|track|part|pattern|chord|bass|drum|layer|section|verse|chorus|intro|outro|ending|new one|piece|lead|pad|arp)/i.test(userText); // prettier-ignore
+  const followUp = /\b(ensure|make sure|try again|again|carry on|continue|keep going|fix|finish|fill)\b/i.test(
+    userText,
+  );
+  const named = /\b(beat|drum|bass|chord|melod|piano|pad|lead|string|arp|guitar|synth|keys|organ|flute|bell|brass)/i;
+  const makeVerb = /\b(make|create|write|compose|build|new|generate|produce)\b/i;
+  const req = asks.find((t) => makeVerb.test(t)) || userText;
+  return {
+    building: create || followUp,
+    followUp,
+    full: makeVerb.test(req) && (/\b(detail|full|complete|whole|proper|rich|lots|layer)/i.test(req) || (/\b(song|tune|piece)\b/i.test(req) && !named.test(req))), // prettier-ignore
+    melodies: count('(?:melod|tunes|lead)'),
+    parts: count('(?:tracks|parts|instruments|layers)'),
+  };
+}
+// A model's reply can fail on the provider's side for a moment (Ollama: "the model returned a tool call that could
+// not be parsed"; overloaded; dropped connection). Ask again, twice, before giving up.
+async function invokeWithRetry(model, msgs, signal, onEvent) {
+  for (let i = 0; ; i++) {
+    try {
+      return await model.invoke(msgs, { signal });
+    } catch (e) {
+      const m = String(e?.message || e);
+      const passing = /could not be parsed|parse|invalid.*tool|malformed|unexpected (end|token)|overload|temporar|timeout|timed out|ECONNRESET|socket hang up|fetch failed|50[0234]|429/i.test(m); // prettier-ignore
+      if (signal?.aborted || !passing || /401|402|403|404/.test(m) || i >= 2) throw e;
+      onEvent({ type: 'nudge', text: /parse|malformed|invalid/i.test(m) ? 'The model’s answer came out garbled; asking it again…' : 'The model didn’t answer properly; asking again…' }); // prettier-ignore
+      await new Promise((r) => setTimeout(r, 800 * (i + 1)));
+    }
   }
 }
 const textOf = (c) => (typeof c === 'string' ? c : Array.isArray(c) ? c.map((p) => (typeof p === 'string' ? p : p.text || '')).join('') : '').trim(); // prettier-ignore

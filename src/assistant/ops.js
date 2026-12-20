@@ -279,31 +279,56 @@ function sections(song) {
   return out.map((s) => ({ ...s, tracks: s.key ? s.key.split(',').map(Number) : [] }));
 }
 
-// What still needs doing before a song is finished, in words the model can act on ([] when nothing is missing).
-// The assistant uses this to send the model back to work when it stops early ("Done." after two empty tracks).
-export function songGaps(song, { full = false } = {}) {
+// What still needs doing before a song is finished, in words the model can act on, each with the exact tool calls
+// to make next ([] when nothing is missing). The assistant uses this to send the model back to work when it stops
+// early ("Done." after two empty tracks). Options: full (a full song: four parts and some variation), melodies (at
+// least this many melodic parts with notes), parts (at least this many tracks with notes).
+export function songGaps(song, { full = false, melodies = 0, parts = 0 } = {}) {
   const gaps = [];
+  const bars = song.bars;
+  const fillHint = (t, p) =>
+    t.inst.kit
+      ? `add_drum_pattern {"pattern": ${p}, "grid": {"kick": "x---x---x---x---", "snare": "----x-------x---", "hat": "x-x-x-x-x-x-x-x-"}}`
+      : `add_melody {"pattern": ${p}, "melody": "<notes in ${keyText(song)}, e.g. ${exampleLine(song, t)}>"}`;
   if (!song.tracks.length) return ['The song has no tracks yet: add_track for drums, bass, chords and a melody.'];
-  const playing = (t) => t.clips.filter((c) => (song.pats[c.p]?.notes.length || 0) > 0);
+  const hasNotes = (c) => (song.pats[c.p]?.notes.length || 0) > 0;
+  const playing = (t) => t.clips.filter(hasNotes);
   song.tracks.forEach((t, i) => {
     const name = `Track ${i + 1} “${t.name}”`;
-    if (!t.clips.length) return gaps.push(`${name} has nothing placed, so it is silent: create_pattern with track: ${i + 1} and repeat_to_bar: ${song.bars}, then fill it with ${t.inst.kit ? 'add_drum_pattern' : 'add_melody or add_chords'}.`); // prettier-ignore
-    const empty = [...new Set(t.clips.filter((c) => !(song.pats[c.p]?.notes.length > 0)).map((c) => c.p))];
-    for (const p of empty) gaps.push(`Pattern ${p + 1} “${song.pats[p]?.name}” on ${name} has no notes: fill it with ${t.inst.kit ? 'add_drum_pattern' : 'add_melody or add_chords'}.`); // prettier-ignore
-    const bars = new Set();
-    for (const c of playing(t))
-      for (let b = Math.floor(c.at / SB); b < Math.ceil((c.at + c.len) / SB); b++) bars.add(b);
-    if (playing(t).length && song.bars >= 4 && bars.size < song.bars / 2)
-      gaps.push(`${name} plays only ${plural(bars.size, 'bar')} of ${song.bars}: place its patterns across the song (place_pattern with repeat, or copy_bars), with a variation for later sections.`); // prettier-ignore
+    if (!t.clips.length)
+      return gaps.push(`${name} is silent (nothing placed). Next: create_pattern {"track": ${i + 1}, "name": "${t.name} part", "bars": 4, "repeat_to_bar": ${bars}}, then ${fillHint(t, '<the number it returns>')}.`); // prettier-ignore
+    const empty = [...new Set(t.clips.filter((c) => !hasNotes(c)).map((c) => c.p))];
+    for (const p of empty) gaps.push(`Pattern ${p + 1} “${song.pats[p]?.name}” on ${name} has no notes, so it is silent. Next: ${fillHint(t, p + 1)}.`); // prettier-ignore
+    const on = new Set();
+    for (const c of playing(t)) for (let b = Math.floor(c.at / SB); b < Math.ceil((c.at + c.len) / SB); b++) on.add(b);
+    if (playing(t).length && bars >= 4 && on.size < bars / 2) {
+      const last = playing(t).reduce((a, c) => (c.at + c.len > a.at + a.len ? c : a));
+      const end = Math.ceil((last.at + last.len) / SB);
+      gaps.push(`${name} plays only ${plural(on.size, 'bar')} of ${bars}${end < bars ? ` and stops after bar ${end}` : ''}. Next: place_pattern {"track": ${i + 1}, "pattern": ${last.p + 1}, "at_bar": ${Math.min(end + 1, bars)}, "repeat_to_bar": ${bars}} (or a new pattern for a different section there).`); // prettier-ignore
+    }
   });
+  const melodic = song.tracks.filter((t) => !t.inst.kit && playing(t).length).length;
+  const withNotes = song.tracks.filter((t) => playing(t).length).length;
+  if (melodies && melodic < melodies)
+    gaps.push(`You were asked for at least ${melodies} melodies, and ${melodic} melodic part${melodic === 1 ? '' : 's'} (not drums) play notes. Next: for each missing one, add_track {"instrument": "lead"} (or flute, bell, keys, strings, pluck…), create_pattern on it with repeat_to_bar ${bars}, and add_melody with its own tune.`); // prettier-ignore
+  if (parts && withNotes < parts)
+    gaps.push(`You were asked for ${parts} parts, and ${withNotes} play notes. Add and fill the missing ones.`);
   if (full) {
-    const parts = song.tracks.filter((t) => playing(t).length);
-    if (parts.length < 4) gaps.push(`Only ${plural(parts.length, 'track')} with notes: a full, detailed song usually has drums, bass, chords or a pad, and a lead melody (and maybe an arpeggio or counter-melody).`); // prettier-ignore
+    if (withNotes < 4) gaps.push(`Only ${plural(withNotes, 'track')} with notes: a full, detailed song usually has drums, bass, chords or a pad, and a lead melody (and maybe an arpeggio or counter-melody).`); // prettier-ignore
     const pats = new Set(song.tracks.flatMap((t) => playing(t).map((c) => c.p)));
-    if (song.bars >= 8 && pats.size < song.tracks.length + 1)
-      gaps.push('Every part repeats one pattern the whole way: add variation, such as a different chorus pattern, a drum fill at the end of sections, or a melody that changes in the second half.'); // prettier-ignore
+    if (bars >= 8 && pats.size < song.tracks.length + 1)
+      gaps.push('Every part repeats one pattern the whole way: add variation, such as a different chorus pattern placed later in the song, a drum fill at the end of sections, or a melody that changes in the second half.'); // prettier-ignore
   }
   return gaps;
+}
+// a short example line in the song's key, for the hints (bass low, others in the middle)
+function exampleLine(song, t) {
+  const low = /bass|sub|deep|growl|boom|acid/.test(t.inst.preset || '') || /bass/i.test(t.name);
+  const oct = low ? 2 : 4;
+  const sc = (SCALES[song.key.scale] || SCALES.minor).steps;
+  const nm = names(song);
+  const n = (d, o = oct) => nm[(song.key.root + sc[d % sc.length]) % 12] + (o + Math.floor((song.key.root + sc[d % sc.length]) / 12)); // prettier-ignore
+  return low ? `${n(0)}:1 ${n(0)}:0.5 ${n(4)}:0.5 ${n(3)}:1 ${n(4)}:1` : `${n(0)}:1 ${n(2)}:0.5 ${n(4)}:0.5 ${n(5)}:1 ${n(4)}:2 r:1 ${n(2)}:1`; // prettier-ignore
 }
 
 export function describeSong(song) {

@@ -118,7 +118,14 @@ Choose a provider in **Assistant → Settings**:
 | **Ollama Cloud**   | An API key from ollama.com. Requests go through the key proxy (below) by default. Or sign in to Ollama on your computer (`ollama signin`) and use the local option with a cloud model such as `gpt-oss:120b-cloud`; then your key never leaves your computer. |
 | **Ollama (local)** | The address, `http://localhost:11434` by default. Ollama must allow this site: start it with `OLLAMA_ORIGINS=https://aeriellag87-arch.github.io` (or `*`). Use a model that can use tools, such as `llama3.1`, `qwen3`, `mistral-nemo` or `gpt-oss`.          |
 
-**It finishes the job.** Models often stop early, for example saying "Done." after adding two empty tracks. So each time the model stops, the assistant checks the song: are any tracks silent, are any patterns empty, does any part play for less than half the song? If you asked for a full or detailed song, it also checks for at least four parts and some variation. It tells the model exactly what's missing and sends it back to work, up to three times, then has it describe what it made. If a model still won't finish, the reply says what the song has rather than "Done.". The same check is a tool, `check_song`, which any model can call, including AI apps connected through MCP.
+**It finishes the job.** Models often stop early: they say "Done." after adding two empty tracks, or claim melodies that aren't there. So whenever the model stops on a request to make, add or fix something, the assistant checks the song:
+
+- tracks that are silent, and patterns with no notes;
+- parts that stop long before the end, such as drums that play 8 of 32 bars;
+- fewer melodies or parts than you asked for ("at least 4 melodies");
+- for a full or detailed song, at least four parts and some variation.
+
+It sends the model back with exactly what's missing and the tool calls to make next. It keeps doing that as long as the model makes progress, and stops after two reminders that change nothing. If the provider returns a garbled answer, such as Ollama's "tool call could not be parsed", it asks again. A follow-up like "try again" or "carry on" is checked against what you asked for earlier. Anything still missing at the end is stated plainly in the reply, so a claim the song doesn't back up never stands alone. A tweak like "a bit slower" isn't checked. The same check is available as a tool, `check_song`, which any model can call, including AI apps connected through MCP.
 
 **Choosing a model:** once your key is in, Settings lists every model the provider offers. Each entry says whether it can edit music (only models that can use tools can), what it costs per million tokens, how much it can take in at once, and whether it's free. Type to search, tick **Only free models** (OpenRouter), and pick one with the mouse or the arrow keys and Enter. For a local Ollama, it asks each installed model what it can do. The models you can use also appear in a menu in the assistant panel, so you can switch without opening Settings. ElevenLabs voices, voice models and speech-to-text models are picked the same way.
 
